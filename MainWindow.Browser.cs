@@ -12,7 +12,8 @@ namespace PeripeteiaModManager
 {
     /// <summary>
     /// ModDB inside the window. This is a normal browser (Microsoft Edge WebView2, part of Windows): the player reads the page
-    /// and clicks its download button. The manager only takes the finished file, it never clicks or reads anything on the page.
+    /// and clicks its download button. The manager takes the finished file and closes ModDB's download window. Apart from that it
+    /// never clicks or reads anything on the page. Ads are not blocked: they pay for ModDB.
     /// </summary>
     public partial class MainWindow
     {
@@ -29,6 +30,7 @@ namespace PeripeteiaModManager
             if (!IsInitialized) return;
             PageView.Visibility = Visibility.Collapsed;
             ModsView.Visibility = Visibility.Visible;
+            PlayPictures();
             unused.Start();
         }
 
@@ -36,6 +38,7 @@ namespace PeripeteiaModManager
         {
             ModsView.Visibility = Visibility.Collapsed;
             PageView.Visibility = Visibility.Visible;
+            PlayPictures();
             unused.Stop();
             await Task.Yield();         // a message opened from inside this event would hang for screen readers
             await Browse();
@@ -56,7 +59,7 @@ namespace PeripeteiaModManager
             {
                 if (browser != null) return;    // back to the page that was open before
                 next = ModDB.Addons;
-                Hint.Text = "Download any Peripeteia mod here and the manager installs it.";
+                Hint.Text = "Download any Peripeteia mod or skin here and the manager installs it.";
             }
             if (await (browser ?? (browser = StartBrowser())))
             {
@@ -92,6 +95,7 @@ namespace PeripeteiaModManager
             var core = web.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
+            core.IsMuted = true;            // because of the ads
             core.HistoryChanged += (s, e) => BackButton.IsEnabled = core.CanGoBack;
             core.NavigationStarting += Page_Opening;
             core.NewWindowRequested += Page_WantsWindow;
@@ -131,13 +135,13 @@ namespace PeripeteiaModManager
             }));
         }
 
-        /// <summary>ModDB stays in this window. Everything else (ads, links) goes to the player's own browser, and only after a click.</summary>
+        /// <summary>ModDB stays in this window. Everything else (ads, links) goes to the player's own browser, after a click and a question.</summary>
         void Page_Opening(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
             // ModDB sends downloads on to its file servers, so being sent on is fine
             if (ModDB.Owns(e.Uri) || e.IsRedirected) return;
             e.Cancel = true;
-            if (e.IsUserInitiated) OpenOutside(e.Uri);
+            if (e.IsUserInitiated) Leave(e.Uri);
         }
 
         void Page_WantsWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -145,7 +149,19 @@ namespace PeripeteiaModManager
             e.Handled = true;
             if (DroppedFile(e.Uri) is string file) _ = InstallFile(file);
             else if (ModDB.Owns(e.Uri)) web.CoreWebView2.Navigate(e.Uri);
-            else if (e.IsUserInitiated) OpenOutside(e.Uri);
+            else if (e.IsUserInitiated) Leave(e.Uri);
+        }
+
+        /// <summary>Some ads look like a download button, so the player sees first where a link leads.</summary>
+        void Leave(string address)
+        {
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http")) return;
+            // later, because the browser stands still until its event is over
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (AskWindow.Ask(this, "This link leaves ModDB", $"It leads to {uri.IdnHost}\n\nAds can look like download buttons. ModDB's own button is red and says \"Download Now\".", "Open in my browser", "Stay here"))
+                    OpenOutside(address);
+            }));
         }
 
         /// <summary>A file that is dragged onto the web page arrives as a page to open.</summary>
@@ -156,6 +172,7 @@ namespace PeripeteiaModManager
         {
             e.Handled = true;       // the manager shows the progress itself
             string name = Path.GetFileName(e.ResultFilePath), page = web.CoreWebView2.Source;
+            bool again = downloads.ContainsKey(e.DownloadOperation.Uri);    // it goes on after a break, see below
             if (ModDB.Owns(page) && Package.CanOpen(name))
             {
                 e.ResultFilePath = Store.NewDownload(name);
@@ -167,7 +184,10 @@ namespace PeripeteiaModManager
                 Store.Log($"Not downloaded: {name} from {page}");
                 Tell($"{name} was not downloaded. The manager only takes .zip, .7z and .rar files from ModDB.");
             }
-            if (ModDB.IsWaitingPage(page)) web.CoreWebView2.GoBack();     // back to the mod's page
+            if (again) return;
+            // the window that says "Wait for the download to begin" has done its job. Normally it lies on top of the mod's page
+            if (ModDB.IsWaitingPage(page)) web.CoreWebView2.GoBack();
+            else _ = web.CoreWebView2.ExecuteScriptAsync("document.getElementById('cboxClose')?.click()");
         }
 
         void Follow(CoreWebView2DownloadOperation download, string name, ListedMod mod)
@@ -176,7 +196,12 @@ namespace PeripeteiaModManager
             // Only the newest one counts.
             var address = download.Uri;
             bool Current() => downloads.TryGetValue(address, out var newest) && newest == download;
-            void Show() => ShowProgress("Downloading " + name, download.BytesReceived, (long)(download.TotalBytesToReceive ?? 0));
+            void Show()
+            {
+                long done = download.BytesReceived, size = (long)(download.TotalBytesToReceive ?? 0);
+                ShowProgress("Downloading " + name, done, size);
+                if (size > 0 && done >= size) Tell($"Windows is checking {name} for viruses.");     // takes half a second, but sometimes ten
+            }
 
             downloads[address] = download;
             Show();

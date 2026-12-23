@@ -1,7 +1,7 @@
 {
   "updated": "2026-12-23",
   "gameUpdate": "Metanoia",
-  "managerVersion": "0.1.0",
+  "managerVersion": "0.2.0",
   "managerPage": "https://github.com/Skyki15/Peripeteia-Mod-Manager",
   "mods": [
     {
@@ -11,7 +11,8 @@
       "version": "1.1.0",
       "worksWith": "Metanoia",
       "about": "Side step, dive roll and a timed landing roll for Marie.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/dodge-addon"
+      "page": "https://www.moddb.com/games/peripeteia/addons/dodge-addon",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322814/crop_120x90/ezgif-8c7a698814257ab1.gif"
     },
     {
       "name": "Enhanced Combat AI",
@@ -20,7 +21,8 @@
       "version": "1.35.0",
       "worksWith": "Metanoia",
       "about": "Enemies take cover, lean, flank, throw grenades and fight as a squad, with more realistic stealth.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/enhanced-combat-ai"
+      "page": "https://www.moddb.com/games/peripeteia/addons/enhanced-combat-ai",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322757/crop_120x90/ECA.png"
     },
     {
       "name": "Gunplay Overhaul",
@@ -29,7 +31,8 @@
       "version": "1.1.0",
       "worksWith": "Metanoia",
       "about": "Accurate aiming down sights, controllable recoil, leaning and hip-fire shake.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/gunplay-overhaul"
+      "page": "https://www.moddb.com/games/peripeteia/addons/gunplay-overhaul",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/325/324072/crop_120x90/ezgif-3a0b959678283f7c.gif"
     },
     {
       "name": "Marie's Wardrobe",
@@ -38,7 +41,8 @@
       "version": "1.0.7",
       "worksWith": "Metanoia",
       "about": "Change Marie's outfit in the game and wear skins made by other players.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/maries-wardrobe"
+      "page": "https://www.moddb.com/games/peripeteia/addons/maries-wardrobe",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/324/323348/crop_120x90/mw.png"
     },
     {
       "name": "Melee Overhaul",
@@ -47,7 +51,8 @@
       "version": "1.5.7",
       "worksWith": "Metanoia",
       "about": "Block and parry bullets, slash combos, a pistol in the off hand, and new weapons such as the Hook and the Katana.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/melee-overhaul"
+      "page": "https://www.moddb.com/games/peripeteia/addons/melee-overhaul",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/324/323248/crop_120x90/ezgif-5178a1fc4b42f807.gif"
     },
     {
       "name": "No Magazines",
@@ -56,7 +61,8 @@
       "version": "1.4.0",
       "worksWith": "Metanoia",
       "about": "Guns load loose rounds straight from your ammo boxes.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/no-magazines"
+      "page": "https://www.moddb.com/games/peripeteia/addons/no-magazines",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322753/crop_120x90/ezgif-2f5938699852d8c0.gif"
     },
     {
       "name": "Performance Fixes",
@@ -65,7 +71,8 @@
       "version": "1.2.0",
       "worksWith": "Metanoia",
       "about": "Takes work off the CPU, fixes the frame rate limit and adds options for slow graphics cards.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/performance-fixes"
+      "page": "https://www.moddb.com/games/peripeteia/addons/performance-fixes",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322758/crop_120x90/PerfFix.jpg"
     },
     {
       "name": "Peripeteia Cheat Menu",
@@ -74,7 +81,8 @@
       "version": "1.8.2",
       "worksWith": "Metanoia",
       "about": "God mode, NoClip, ammo, items and NPCs in one window in the game. F8 opens it.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/peripeteia-cheat-menu"
+      "page": "https://www.moddb.com/games/peripeteia/addons/peripeteia-cheat-menu",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322752/crop_120x90/e6228e29-13ce-4ba7-8dcf-dec40752.gif"
     },
     {
       "name": "Peripeteia Mod Configurator",
@@ -83,7 +91,8 @@
       "version": "1.1.0",
       "worksWith": "Metanoia",
       "about": "A settings menu in the game for all your mods.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/pmc-peripeteia-mod-configurator"
+      "page": "https://www.moddb.com/games/peripeteia/addons/pmc-peripeteia-mod-configurator",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322708/crop_120x90/pmc.png"
     },
     {
       "name": "Sliding Addon",
@@ -92,7 +101,8 @@
       "version": "1.1.1",
       "worksWith": "Metanoia",
       "about": "Sprint, then press crouch: Marie drops into a slide.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/sliding-addon"
+      "page": "https://www.moddb.com/games/peripeteia/addons/sliding-addon",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/323/322756/crop_120x90/ezgif-3d89cda3b470d195.gif"
     },
     {
       "name": "Third Person Editor",
@@ -101,7 +111,8 @@
       "version": "1.0.1",
       "worksWith": "Metanoia",
       "about": "Set up the third-person camera live in the game. Marie turns to face where you aim.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/third-person-editor"
+      "page": "https://www.moddb.com/games/peripeteia/addons/third-person-editor",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/325/324673/crop_120x90/ezgif-7fd5e3e15f87ae24.gif"
     },
     {
       "name": "Weapon HUD Editor",
@@ -110,7 +121,8 @@
       "version": "1.2.2",
       "worksWith": "Metanoia",
       "about": "Place guns in Marie's hands and line up their sights, live in the game.",
-      "page": "https://www.moddb.com/games/peripeteia/addons/weapon-hud-editor"
+      "page": "https://www.moddb.com/games/peripeteia/addons/weapon-hud-editor",
+      "picture": "https://media.moddb.com/cache/images/downloads/1/324/323592/crop_120x90/ezgif-45e8c4f1c1cf50aa.gif"
     }
   ]
 }

@@ -19,6 +19,7 @@ namespace PeripeteiaModManager
         [DataMember(Name = "about")] public string About { get; set; }
         [DataMember(Name = "page")] public string Page { get; set; }
         [DataMember(Name = "md5")] public string Md5 { get; set; }
+        [DataMember(Name = "picture")] public string Picture { get; set; }
     }
 
     /// <summary>
@@ -51,6 +52,11 @@ namespace PeripeteiaModManager
                 Store.Log($"Mod list: \"{bad?.Name}\" left out, it needs a name, a guid, a version and a page on moddb.com");
                 list.Mods.Remove(bad);
             }
+            foreach (var mod in list.Mods.Where(m => m.Picture != null && !Pictures.IsAddress(m.Picture)))
+            {
+                Store.Log($"Mod list: the picture of \"{mod.Name}\" has to be on {Pictures.Server}");
+                mod.Picture = null;
+            }
             return list;
         }
 
@@ -60,8 +66,17 @@ namespace PeripeteiaModManager
         public static ModList Local()
         {
             var lists = new[] { Saved, Bundled }.Select(Load).Where(l => l != null).ToList();
-            return lists.OrderByDescending(l => l.Updated ?? "", StringComparer.Ordinal).FirstOrDefault()
+            return lists.OrderByDescending(l => l.Updated ?? "", StringComparer.Ordinal).FirstOrDefault()?.WithPictures()
                    ?? new ModList { Mods = new List<ListedMod>() };
+        }
+
+        /// <summary>A mod that has no picture in this list gets the one from the list that came with the manager.</summary>
+        ModList WithPictures()
+        {
+            var bundled = Load(Bundled);
+            foreach (var mod in Mods.Where(m => m.Picture == null))
+                mod.Picture = bundled?.Mods.FirstOrDefault(m => m.Guid == mod.Guid)?.Picture;
+            return this;
         }
 
         static ModList Load(string file)
@@ -78,7 +93,7 @@ namespace PeripeteiaModManager
                 var text = await Web.GetText(Url).ConfigureAwait(false);
                 var list = Parse(text);
                 File.WriteAllText(Saved, text);
-                return list;
+                return list.WithPictures();
             }
             catch (Exception e) { Store.Log($"Mod list from GitHub: {e.Message}"); return null; }
         }

@@ -38,11 +38,13 @@ namespace PeripeteiaModManager
                     if (leftover.CreationTime < DateTime.Now.AddDays(-1)) FileSwap.DeleteFolder(leftover.FullName);
                 foreach (var file in new DirectoryInfo(SubFolder("Downloads")).GetFiles())
                     if (file.LastWriteTime < DateTime.Now.AddDays(-7)) file.Delete();
+                foreach (var picture in new DirectoryInfo(SubFolder("Pictures")).GetFiles())
+                    if (picture.LastWriteTime < DateTime.Now.AddDays(-30)) picture.Delete();
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Log("Tidying up: " + e.Message); }
         }
 
-        static string SubFolder(string name) => Directory.CreateDirectory(Path.Combine(Folder, name)).FullName;
+        public static string SubFolder(string name) => Directory.CreateDirectory(Path.Combine(Folder, name)).FullName;
 
         /// <summary>An empty folder to unpack into. The caller deletes it.</summary>
         public static string NewWorkFolder()
@@ -50,10 +52,13 @@ namespace PeripeteiaModManager
             return Directory.CreateDirectory(Path.Combine(SubFolder("Work"), Path.GetRandomFileName())).FullName;
         }
 
+        /// <summary>Makes a name that Windows takes for a file or folder.</summary>
+        public static string FileName(string name) => string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+
         /// <summary>A file name in the downloads folder that isn't taken yet.</summary>
         public static string NewDownload(string name)
         {
-            name = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            name = FileName(name);
             for (int i = 1; ; i++)
             {
                 var file = Path.Combine(SubFolder("Downloads"),

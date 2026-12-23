@@ -9,7 +9,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>PeripeteiaModManager</AssemblyName>
     <RootNamespace>PeripeteiaModManager</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>Peripeteia Mod Manager</Product>
     <AssemblyTitle>Peripeteia Mod Manager</AssemblyTitle>
     <Authors>SkyKi</Authors>
@@ -46,8 +46,8 @@
       <Needed Include="modlist.json;README.txt" />
       <License Include="licenses\*.txt" />
     </ItemGroup>
-    <Copy SourceFiles="@(Needed)" DestinationFolder="Ready" />
-    <Copy SourceFiles="@(License)" DestinationFolder="Ready\licenses" />
+    <Copy SourceFiles="@(Needed)" DestinationFolder="Ready" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(License)" DestinationFolder="Ready\licenses" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

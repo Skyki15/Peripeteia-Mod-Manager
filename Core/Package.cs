@@ -15,15 +15,20 @@ namespace PeripeteiaModManager
         static readonly string[] BepInExFolders = { "plugins", "config", "core", "patchers" };
         static readonly string[] Texts = { ".txt", ".md", ".pdf", ".rtf", ".htm", ".html", "" };
         static readonly string[] Risky = { ".dll", ".exe", ".bat", ".cmd", ".ps1", ".ini", ".cfg", ".asi" };
+        static readonly string[] SkinFiles = { ".txt", ".png", ".jpg", ".jpeg", ".glb", ".gltf", ".bin" };
 
         readonly string work = Store.NewWorkFolder();
         string Raw => Path.Combine(work, "raw");            // as it came
         string ModTree => Path.Combine(work, "mods");       // BepInEx\plugins and BepInEx\config
         string LoaderTree => Path.Combine(work, "loader");  // BepInEx itself
+        string SkinTree => Path.Combine(work, "skins");     // a folder for each skin
         readonly List<string> texts = new List<string>();   // readmes next to the mod
+        string folderName;                                  // of a folder that was unpacked by hand
 
         /// <summary>The mods in the file. Empty for BepInEx itself and for packs that only add files to another mod.</summary>
         public List<Mod> Mods { get; private set; }
+        /// <summary>The skins for Marie's Wardrobe in the file.</summary>
+        public List<Skin> Skins { get; } = new List<Skin>();
         /// <summary>The file has the right BepInEx in it.</summary>
         public bool HasLoader { get; private set; }
         /// <summary>Folders in "plugins" that get files although no mod for them is in this file.</summary>
@@ -64,6 +69,7 @@ namespace PeripeteiaModManager
         {
             if (Directory.Exists(path))
             {
+                folderName = Path.GetFileName(path.TrimEnd('\\'));
                 var files = Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Take(MostFiles + 1).ToList();
                 if (files.Count > MostFiles) throw new UserError("That folder has far too many files in it to be a mod.");
                 foreach (var file in files) Copy(file, Path.Combine(Raw, file.Substring(path.TrimEnd('\\').Length + 1)));
@@ -122,6 +128,7 @@ namespace PeripeteiaModManager
         {
             var files = Directory.GetFiles(Raw, "*", SearchOption.AllDirectories).Select(f => f.Substring(Raw.Length + 1).Replace('\\', '/')).ToList();
             if (files.Count == 0) throw new UserError("This file is empty.");
+            TakeSkins(files);
 
             // The usual way: a BepInEx folder that goes into the game folder, perhaps inside another folder.
             var roots = Roots(files, "BepInEx", BepInExFolders);
@@ -142,8 +149,38 @@ namespace PeripeteiaModManager
             Mods = Mod.In(plugins, true);
             AddsTo = !Directory.Exists(plugins) ? new List<string>() :
                 Directory.GetDirectories(plugins).Where(d => !Mods.Any(m => (m.Path + "\\").StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase))).Select(Path.GetFileName).ToList();
-            if (Mods.Count == 0 && AddsTo.Count == 0 && !HasLoader)
-                throw new UserError("There is no mod in this file that BepInEx can load. Its page may say how to install it by hand.");
+            if (Mods.Count == 0 && AddsTo.Count == 0 && Skins.Count == 0 && !HasLoader)
+                throw new UserError("There is no mod in this file that BepInEx can load, and no skin for Marie's Wardrobe. Its page may say how to install it by hand.");
+        }
+
+        /// <summary>
+        /// Takes the skins out of the list. Wherever they are in the file, a skin is a folder with a skin.txt in it.
+        /// Only pictures, models and texts are taken over. A DLL stays in the list, so that the player is asked about it.
+        /// </summary>
+        void TakeSkins(List<string> files)
+        {
+            string FolderOf(string file) => file.Substring(0, file.LastIndexOf('/') + 1);
+
+            // longest first: a skin inside another skin's folder is a skin of its own. Templates are what new skins are painted on.
+            var folders = files.Where(f => Path.GetFileName(f).Equals("skin.txt", StringComparison.OrdinalIgnoreCase) && !f.Split('/').Contains("Templates", StringComparer.OrdinalIgnoreCase))
+                .Select(FolderOf).OrderByDescending(f => f.Length).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var folder in folders)
+            {
+                var skin = Skin.Read(Path.Combine(Raw, folder.Replace('/', '\\')));
+                if (skin == null) continue;
+                var name = folder != "" ? folder.TrimEnd('/').Split('/').Last() : folderName ?? Store.FileName(skin.Name).Trim('.', ' ');
+                if (name == "") name = "Skin";
+                var place = name;
+                for (int i = 2; Directory.Exists(Path.Combine(SkinTree, place)); i++) place = $"{name} {i}";
+                foreach (var file in files.Where(f => f.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !Ends(f, ".dll")).ToList())
+                {
+                    files.Remove(file);
+                    if (SkinFiles.Contains(Path.GetExtension(file).ToLowerInvariant())) Move(file, SkinTree, place + "/" + file.Substring(folder.Length));
+                }
+                Skins.Add(Skin.Read(Path.Combine(SkinTree, place)));
+            }
+            // a readme or a preview in the "Skins" folder itself is of no use to the game
+            files.RemoveAll(f => !Ends(f, ".dll") && FolderOf(f).EndsWith("Skins/", StringComparison.OrdinalIgnoreCase) && folders.Any(s => s.StartsWith(FolderOf(f), StringComparison.OrdinalIgnoreCase)));
         }
 
         /// <summary>The folders that hold a folder of this name (with one of these in it), each ending in "/" ("" = the top).</summary>
@@ -232,7 +269,8 @@ namespace PeripeteiaModManager
         /// <returns>What was done, for the player.</returns>
         public string Install(Game game)
         {
-            game.MustBeClosed();
+            // Marie's Wardrobe reads new skins while the game runs, everything else has to wait
+            if (HasLoader || Directory.Exists(ModTree)) game.MustBeClosed();
             var state = game.CheckLoader();
             var present = Mod.In(game);
             var done = new List<string>();
@@ -294,11 +332,51 @@ namespace PeripeteiaModManager
                     var target = Path.Combine(game.Folder, file.Substring(ModTree.Length + 1));
                     if (!File.Exists(target)) swap.Put(file, target);
                 }
+                if (Skins.Count > 0) done.Add(InstallSkins(game, swap));
                 swap.Keep();
             }
             var report = string.Join(" ", done);
             Store.Log(report);
             return report;
+        }
+
+        /// <summary>Works without Marie's Wardrobe too: the skins wait for it in the folder it will use.</summary>
+        string InstallSkins(Game game, FileSwap swap)
+        {
+            var mods = Mod.In(game);        // Marie's Wardrobe may have come in the same file
+            var home = Skin.Home(game, mods);
+            int had = 0;
+            foreach (var skin in Skins)
+            {
+                var folder = PlaceFor(skin, home);
+                var files = FilesIn(skin.Folder).ToDictionary(f => f, f => folder + f.Substring(skin.Folder.Length));
+                if (files.All(f => File.Exists(f.Value) && File.ReadAllBytes(f.Key).SequenceEqual(File.ReadAllBytes(f.Value))))
+                {
+                    had++;
+                    continue;
+                }
+                foreach (var file in files) swap.Put(file.Key, file.Value);
+                // the old model, when the new one has another name: Marie's Wardrobe shows the first one it finds
+                foreach (var model in Directory.GetFiles(folder).Where(f => (Ends(f, ".glb") || Ends(f, ".gltf")) && !files.Values.Contains(f, StringComparer.OrdinalIgnoreCase)))
+                    swap.TakeAway(model);
+            }
+            int added = Skins.Count - had;
+            var wardrobe = Skin.WardrobeIn(mods);
+            return (added == 0 ? had == 1 ? $"You already have the skin {Skins[0].Name}" : $"You already have these {had} skins"
+                       : had == 0 && added == 1 ? $"The skin {Skins[0].Name} is installed"
+                       : (added == 1 ? "1 skin is installed" : $"{added} skins are installed") + (had > 0 ? $", you already had the other {had}" : ""))
+                   + (wardrobe == null ? ", but Marie's Wardrobe is missing." : !wardrobe.On ? ", but Marie's Wardrobe is switched off." : ". Press L in the game for the skin menu.");
+        }
+
+        /// <summary>The skin's folder in the game: its own, or the next free one when another skin has a folder of that name.</summary>
+        static string PlaceFor(Skin skin, string home)
+        {
+            var first = Path.Combine(home, Path.GetFileName(skin.Folder));
+            for (int i = 1; ; i++)
+            {
+                var folder = i == 1 ? first : $"{first} {i}";
+                if ((Skin.Read(folder)?.Name ?? skin.Name) == skin.Name) return folder;
+            }
         }
 
         static IEnumerable<string> FilesIn(string folder) =>

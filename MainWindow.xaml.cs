@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace PeripeteiaModManager
@@ -24,6 +25,13 @@ namespace PeripeteiaModManager
         string shown;                                              // what the list shows now
         int scans;
         CancellationTokenSource loaderDownload;
+        bool toldAboutWardrobe;                                    // once is enough
+        Feed feed = Feed.Local();
+        readonly Dictionary<string, Task<Picture>> pictures = new Dictionary<string, Task<Picture>>();      // by address
+        readonly List<Picture> moving = new List<Picture>();
+        readonly Stopwatch clock = new Stopwatch();
+        // ModDB's GIFs have up to 50 frames a second. 15 are enough at this size and take far less work.
+        readonly DispatcherTimer frames = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(66) };
 
         /// <param name="folder">The game folder to use instead of the one that is found.</param>
         public MainWindow(string folder)
@@ -35,19 +43,25 @@ namespace PeripeteiaModManager
             game = folder == null ? Game.Find(settings.GameFolder) : Game.IsGame(folder) ? new Game(folder) : null;
             Loaded += Window_Loaded;
             Activated += async (s, e) => { if (IsLoaded && work.CurrentCount > 0) await Refresh(); };
+            Activated += (s, e) => PlayPictures();
+            Deactivated += (s, e) => PlayPictures();
             Closing += Window_Closing;
+            frames.Tick += (s, e) => { foreach (var picture in moving.Where(p => p.Moves)) picture.Show(clock.Elapsed); };
             unused.Tick += Browser_Unused;
         }
 
         async void Window_Loaded(object sender, RoutedEventArgs e)
         {
             await Refresh();
+            var newest = Feed.Download();
             var online = await ModList.Download();
             if (online != null) list = online;
             Tell((online == null ? "The online mod list can't be reached. This one is from " : "Mod list from ") + list.Updated + ".");
             if (Versions.Compare(Web.ManagerVersion, list.ManagerVersion) < 0 && list.ManagerPage != null)
                 ManagerUpdate.Inlines.Add($"Version {list.ManagerVersion} of this manager is out");
             await Refresh();
+            feed = await newest ?? feed;
+            ShowPictures();
         }
 
         void Window_Closing(object sender, CancelEventArgs e)
@@ -64,7 +78,15 @@ namespace PeripeteiaModManager
             var current = game;
             int scan = ++scans;
             var installed = new List<Mod>();
-            try { if (current != null) installed = await Task.Run(() => Mod.In(current)); }
+            var skins = new List<Skin>();
+            try
+            {
+                if (current != null)
+                {
+                    installed = await Task.Run(() => Mod.In(current));
+                    skins = await Task.Run(() => Skin.In(Skin.Home(current, installed)));
+                }
+            }
             catch (Exception e)
             {
                 Store.Log("Reading the mods: " + e);
@@ -75,7 +97,7 @@ namespace PeripeteiaModManager
             FolderButton.Content = game?.Folder ?? "Choose the game folder";
             ShowNotice();
 
-            var now = list.GetHashCode() + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version));
+            var now = list.GetHashCode() + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
             if (now == shown) return;
             shown = now;
 
@@ -94,12 +116,62 @@ namespace PeripeteiaModManager
             foreach (var group in new[] { ModRow.Updates, ModRow.Installed, ModRow.More })
             {
                 var part = rows.Where(r => r.Group == group).OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (group == ModRow.More && skins.Count > 0)
+                {
+                    var wardrobe = Skin.WardrobeIn(installed);
+                    lines.Add(new Heading
+                    {
+                        Text = "Skins for Marie's Wardrobe", Count = skins.Count,
+                        Note = wardrobe == null ? "They need that mod, and it isn't installed." : wardrobe.On ? null : "That mod is switched off."
+                    });
+                    lines.AddRange(skins.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).Select(s => new SkinRow { Skin = s, Works = wardrobe != null && wardrobe.On }));
+                }
                 if (part.Count == 0) continue;
                 lines.Add(new Heading { Text = group, Count = part.Count });
                 lines.AddRange(part);
             }
             Rows.ItemsSource = lines;
+            Rows.UpdateLayout();            // PlayPictures looks at where the lines are
+            ShowPictures();
         }
+
+        void ShowPictures()
+        {
+            foreach (var row in Rows.Items.OfType<ModRow>()) _ = ShowPicture(row);
+            PlayPictures();
+        }
+
+        async Task ShowPicture(ModRow row)
+        {
+            var address = PictureOf(row);
+            if (address == null) return;
+            if (!pictures.TryGetValue(address, out var loading)) pictures[address] = loading = Picture.Load(address);
+            var picture = await loading;
+            if (picture == null) pictures.Remove(address);      // tries again when the list is drawn the next time
+            if (address != PictureOf(row)) return;              // the feed came in the meantime and has a newer one
+            row.Picture = picture;
+            PlayPictures();
+        }
+
+        /// <summary>ModDB's feed has the current pictures of the newest addons, the mod list has those of the others.</summary>
+        string PictureOf(ModRow row) => feed.Picture(row.Listed?.Page, row.Title) ?? row.Listed?.Picture;
+
+        /// <summary>Animated pictures only move where the player can see them, so the manager does nothing while the game runs.</summary>
+        void PlayPictures()
+        {
+            bool InSight(ModRow row)
+            {
+                if (!(Rows.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement line)) return false;
+                double top = line.TranslatePoint(new Point(), ModsView).Y;
+                return top < ModsView.ActualHeight && top + line.ActualHeight > 0;
+            }
+            moving.Clear();
+            if (IsActive && ModsTab.IsChecked == true) moving.AddRange(Rows.Items.OfType<ModRow>().Where(r => r.Picture != null && r.Picture.Moves && InSight(r)).Select(r => r.Picture));
+            frames.IsEnabled = moving.Count > 0;
+            if (frames.IsEnabled) clock.Start(); else clock.Stop();
+        }
+
+        void ModsView_ScrollChanged(object sender, ScrollChangedEventArgs e) => PlayPictures();
 
         /// <summary>The bar at the top when mods can't work yet.</summary>
         void ShowNotice()
@@ -160,6 +232,7 @@ namespace PeripeteiaModManager
             await Task.Yield();     // lets the browser or Explorer go on before a question opens
             if (!HaveGame()) { Tell("Nothing was installed."); return; }
             var target = game;
+            bool skinsWait = false;
             await work.WaitAsync();
             try
             {
@@ -173,6 +246,7 @@ namespace PeripeteiaModManager
                     {
                         Tell(await Task.Run(() => package.Install(target)));
                         if (wanted != null && wanted == this.wanted && package.Mods.Any(m => m.Has(wanted.Guid))) ModsTab.IsChecked = true;
+                        skinsWait = package.Skins.Count > 0 && Skin.WardrobeIn(await Task.Run(() => Mod.In(target))) == null;
                     }
                 }
                 if (mine) File.Delete(file);
@@ -187,6 +261,12 @@ namespace PeripeteiaModManager
             }
             finally { work.Release(); }
             await Refresh();
+
+            var wardrobe = list.Mods.FirstOrDefault(m => m.Guid == Skin.Wardrobe);
+            if (!skinsWait || wardrobe == null || toldAboutWardrobe) return;
+            toldAboutWardrobe = true;
+            if (AskWindow.Ask(this, "The skins need a mod", "The skins are installed, but only the mod Marie's Wardrobe can show them, and you don't have it yet.", "Get it on ModDB", "Not now"))
+                await OpenPage(wardrobe.Page, wardrobe);
         }
 
         /// <summary>What the player should know before this file goes into the game.</summary>
@@ -255,13 +335,40 @@ namespace PeripeteiaModManager
         async void Remove_Click(object sender, RoutedEventArgs e)
         {
             var row = RowOf(sender);
-            if (AskWindow.Ask(this, "Remove this mod?", $"{row.Title} goes to the Recycle Bin, with everything in its folder:\n{row.Mod.Path}\n\nIts settings stay, in case you install it again.", "Remove"))
+            int skins = Rows.Items.OfType<SkinRow>().Count(s => s.Skin.Folder.StartsWith(row.Mod.Path + "\\", StringComparison.OrdinalIgnoreCase));
+            if (AskWindow.Ask(this, "Remove this mod?", $"{row.Title} goes to the Recycle Bin, with everything in its folder:\n{row.Mod.Path}"
+                    + (skins == 0 ? "" : skins == 1 ? "\n\nYour skin is in that folder too." : $"\n\nYour {skins} skins are in that folder too.")
+                    + "\n\nIts settings stay, in case you install it again.", "Remove"))
                 await Change(() => { row.Mod.Remove(game); return $"{row.Title} is in the Recycle Bin."; });
+        }
+
+        async void RemoveSkin_Click(object sender, RoutedEventArgs e)
+        {
+            var skin = ((SkinRow)((FrameworkElement)sender).DataContext).Skin;
+            if (AskWindow.Ask(this, "Remove this skin?", $"{skin.Name} goes to the Recycle Bin:\n{skin.Folder}", "Remove"))
+                await Change(() => { skin.Remove(); return $"{skin.Name} is in the Recycle Bin."; });
+        }
+
+        async void Start_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HaveGame()) return;
+            await work.WaitAsync();     // a mod may still be on its way into the folder
+            try
+            {
+                game.Start();
+                Tell("Peripeteia is starting.");
+            }
+            catch (Exception problem)
+            {
+                Store.Log("Starting the game: " + problem);
+                AskWindow.Say(this, "The game didn't start", problem.Message);
+            }
+            finally { work.Release(); }
         }
 
         async void InstallFile_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new OpenFileDialog { Title = "Install a mod you downloaded", Filter = "Mods (*.zip, *.7z, *.rar)|*.zip;*.7z;*.rar" };
+            var dialog = new OpenFileDialog { Title = "Install a mod or skin you downloaded", Filter = "Mods (*.zip, *.7z, *.rar)|*.zip;*.7z;*.rar" };
             if (dialog.ShowDialog(this) == true) await InstallFile(dialog.FileName);
         }
 

@@ -19,8 +19,9 @@
                 <TextBlock Text="PERIPETEIA MOD MANAGER" Foreground="{StaticResource Green}" FontFamily="Bahnschrift, Segoe UI" FontSize="18" VerticalAlignment="Center" Margin="0,0,22,0" />
                 <RadioButton x:Name="ModsTab" Style="{StaticResource Tab}" Content="Mods" IsChecked="True" Checked="ModsTab_Checked" />
                 <RadioButton x:Name="PageTab" Style="{StaticResource Tab}" Content="ModDB" Checked="PageTab_Checked" />
+                <Button DockPanel.Dock="Right" Content="Start game" Style="{StaticResource Main}" Margin="8,0,0,0" Click="Start_Click" />
                 <Button DockPanel.Dock="Right" Content="Install a file..." Click="InstallFile_Click"
-                        ToolTip="Install a mod you already downloaded (.zip, .7z or .rar). You can also drag it into this window." />
+                        ToolTip="Install a mod or skin you already downloaded (.zip, .7z or .rar). You can also drag it into this window." />
             </DockPanel>
         </Border>
 
@@ -33,13 +34,23 @@
         </Border>
 
         <!-- the mods -->
-        <ScrollViewer x:Name="ModsView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <ScrollViewer x:Name="ModsView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False" ScrollChanged="ModsView_ScrollChanged">
             <ItemsControl x:Name="Rows" Margin="22,4,14,20" Focusable="False">
                 <ItemsControl.Resources>
                     <DataTemplate DataType="{x:Type my:Heading}">
                         <TextBlock FontSize="15" Margin="0,18,0,8">
-                            <Run Text="{Binding Text, Mode=OneWay}" Foreground="{StaticResource Green}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource Dim}" />
+                            <Run Text="{Binding Text, Mode=OneWay}" Foreground="{StaticResource Green}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource Dim}" /><Run Text="   " /><Run Text="{Binding Note, Mode=OneWay}" Foreground="{StaticResource Amber}" FontSize="13" />
                         </TextBlock>
+                    </DataTemplate>
+                    <DataTemplate DataType="{x:Type my:SkinRow}">
+                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,4" Padding="12,3">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Remove" Style="{StaticResource Quiet}" Click="RemoveSkin_Click" AutomationProperties.Name="{Binding RemoveName}" />
+                                <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Opacity="{Binding Strength}">
+                                    <Run Text="{Binding Title, Mode=OneWay}" FontSize="14" FontWeight="SemiBold" /><Run Text="   " /><Run Text="{Binding Details, Mode=OneWay}" Foreground="{StaticResource Dim}" />
+                                </TextBlock>
+                            </DockPanel>
+                        </Border>
                     </DataTemplate>
                     <DataTemplate DataType="{x:Type my:ModRow}">
                         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,6" Padding="12,10">
@@ -50,9 +61,14 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <Border Width="48" Height="48" Background="#12281A" CornerRadius="3" VerticalAlignment="Center" Opacity="{Binding Strength}">
-                                    <TextBlock Text="{Binding Letters}" Foreground="#5FBF78" FontFamily="Bahnschrift, Segoe UI" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
+                                <!-- the shape of ModDB's pictures -->
+                                <Grid Width="80" Height="60" Background="#12281A" VerticalAlignment="Center" Opacity="{Binding Strength}">
+                                    <Grid.Clip>
+                                        <RectangleGeometry Rect="0,0,80,60" RadiusX="3" RadiusY="3" />
+                                    </Grid.Clip>
+                                    <TextBlock Text="{Binding Letters}" Foreground="#5FBF78" FontFamily="Bahnschrift, Segoe UI" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Image Source="{Binding Picture.Shown}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Grid>
 
                                 <StackPanel Grid.Column="1" Margin="14,0,20,0" VerticalAlignment="Center" Opacity="{Binding Strength}">
                                     <TextBlock TextTrimming="CharacterEllipsis">

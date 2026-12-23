@@ -5,7 +5,9 @@ A Windows program that installs and updates mods for Peripeteia. The mods stay o
 - Shows which of your mods are outdated, and which ones haven't been tested with the newest game update yet.
 - Installs .zip, .7z and .rar files, from ModDB or by drag and drop. Your settings and your own files stay. If something goes wrong half way, everything is put back.
 - Switches mods on and off, and removes them into the Recycle Bin.
-- Installs BepInEx if it's missing.
+- Shows the mods' icons from ModDB, animated ones too.
+- Installs skins for Marie's Wardrobe and lists them in their own section.
+- Installs BepInEx if it's missing, and starts the game.
 - Nobody depends on it: mods installed by hand work the same and show up in the manager too.
 
 ## Install
@@ -26,7 +28,10 @@ Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It
 | `worksWith` | The newest game update you tested the mod with |
 | `about` | One sentence for the list |
 | `page` | The mod's page on moddb.com |
+| `picture` | The address of the mod's icon: right-click it in ModDB's list of addons and copy the image's address. The manager takes the icons of the ten newest addons from ModDB's RSS feed, so there a new icon shows up by itself. For all older ones this address counts |
 | `md5` | Optional: the "MD5 Hash" on the ModDB page. The manager then asks before it installs a different file with the same version |
+
+**Skins for Marie's Wardrobe** don't need to be in the list. The manager recognizes them by the `skin.txt` in their folder, however the zip is packed.
 
 **When a mod gets a new version**, upload it to ModDB first, then change `version` here and set `updated` at the top to today.
 
@@ -36,7 +41,9 @@ Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It
 
 ## Why you click the download button yourself
 
-ModDB has no API and doesn't allow bots on its download pages. So the manager never downloads from ModDB by itself and doesn't read its pages: it shows them in a normal browser window and takes the file you downloaded.
+ModDB has no API and doesn't allow bots on its download pages. So the manager never downloads mods from ModDB by itself and doesn't read its pages: it shows them in a normal browser window and takes the file you downloaded. It only loads the icons itself. Their addresses come from ModDB's [RSS feed](https://rss.moddb.com/games/peripeteia/addons/feed/rss.xml), which is made for programs, and from the mod list.
+
+ModDB [lives on its ads](https://www.moddb.com/news/the-challenge-of-adblock), so the manager doesn't block them. It only mutes the tab, closes ModDB's download window once the download has started, and shows where a link leads before it leaves ModDB, because some ads look like download buttons.
 
 ## Building
 

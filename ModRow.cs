@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -11,10 +12,23 @@ namespace PeripeteiaModManager
     {
         public string Text { get; set; }
         public int Count { get; set; }
+        public string Note { get; set; }
+    }
+
+    /// <summary>One line in the list for a skin.</summary>
+    sealed class SkinRow
+    {
+        public Skin Skin { get; set; }
+        /// <summary>Marie's Wardrobe is there and switched on.</summary>
+        public bool Works { get; set; }
+        public string Title => Skin.Name;
+        public string Details => Skin.Author == null ? "" : "by " + Skin.Author;
+        public double Strength => Works ? 1 : 0.55;
+        public string RemoveName => $"Remove {Title}";
     }
 
     /// <summary>One line in the list: an installed mod, a mod from the mod list, or both.</summary>
-    sealed class ModRow
+    sealed class ModRow : INotifyPropertyChanged
     {
         public const string Updates = "Updates", Installed = "Installed", More = "More mods on ModDB";
 
@@ -28,7 +42,22 @@ namespace PeripeteiaModManager
         public string Status { get; }
         public Brush StatusColor { get; }
 
-        public string Letters { get; }
+        readonly string letters;
+        Picture picture;
+        public event PropertyChangedEventHandler PropertyChanged;
+        /// <summary>Comes later than the rest, because it may have to be downloaded. Until then the mod's initials are shown.</summary>
+        public Picture Picture
+        {
+            get => picture;
+            set
+            {
+                picture = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Picture)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Letters)));
+            }
+        }
+        public string Letters => picture == null ? letters : "";
+
         public double Strength => Mod == null || Mod.On ? 1 : 0.55;
         public bool IsOn => Mod != null && Mod.On;
         public string GetText => HasUpdate ? $"Update to {Listed.Version}" : "Get";
@@ -73,7 +102,7 @@ namespace PeripeteiaModManager
             if (untested) Status += (Status == "" ? "" : ". ") + $"Not tested with the {gameUpdate} update of the game yet";
             StatusColor = (Brush)Application.Current.Resources[HasUpdate || untested ? "Amber" : age == 0 && Listed != null ? "Green" : "Dim"];
 
-            Letters = string.Concat(Title.Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries).Where(w => char.IsLetterOrDigit(w[0])).Take(2).Select(w => char.ToUpper(w[0])));
+            letters = string.Concat(Title.Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries).Where(w => char.IsLetterOrDigit(w[0])).Take(2).Select(w => char.ToUpper(w[0])));
         }
 
         static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;

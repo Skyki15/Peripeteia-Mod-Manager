@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 0.1.0
+Peripeteia Mod Manager 0.2.0
 ============================
 
 A Windows program that installs and updates your Peripeteia mods. The mods
@@ -27,6 +27,7 @@ Without it the manager opens your own browser instead.
 
 MODS
 ----
+- "Start game" starts Peripeteia through Steam, like Steam's own Play button.
 - Updates are at the top. "Update" opens the mod's ModDB page.
 - On ModDB, scroll down and click the red "Download Now" button. The other
   "Download" buttons on the page are ads.
@@ -35,15 +36,31 @@ MODS
 - "Remove" puts the mod into the Recycle Bin. Its settings stay.
 - "Not tested with the ... update" means that nobody has checked the mod
   with the newest version of the game yet. It may still work.
+- The pictures are the mods' icons from ModDB. Where there is none, you see
+  the mod's initials.
 
 
 MODDB
 -----
 The ModDB tab shows all Peripeteia addons. Whatever mod you download there
-gets installed.
+gets installed. ModDB's download window closes by itself as soon as the
+download starts. Then Windows checks the file for viruses, which can take
+ten seconds.
+
+ModDB lives on its ads, so the manager doesn't block them. But the tab has
+no sound, and before a link leaves ModDB, the manager shows you where it
+leads. To watch a video with sound, click "Open in my browser".
 
 You can also drag a .zip, .7z, .rar or an unpacked folder into the window,
 or click "Install a file...".
+
+
+SKINS
+-----
+Skins for the mod Marie's Wardrobe install the same way as mods, even while
+the game runs. They have their own section in the list, where you can remove
+them again. To wear one, press L in the game (the key can be changed in the
+mod's settings).
 
 
 GOOD TO KNOW
@@ -56,18 +73,18 @@ GOOD TO KNOW
   you trust.
 - Files that replace parts of the game itself, instead of going into the
   BepInEx folder, have to be installed by hand.
-- Skins for Marie's Wardrobe install only if their zip has the BepInEx
-  folder in it. Otherwise follow the skin's page.
 
 
 WHAT IT DOES ONLINE
 -------------------
-At every start it reads the mod list from GitHub, and it gets BepInEx from
+At every start it reads the mod list from GitHub. The mods' icons come from
+ModDB, about 13 MB the first time. After that they stay on your PC, and the
+manager only loads new and changed ones. It gets BepInEx from
 builds.bepinex.dev. The manager itself sends nothing about you or your mods.
 The ModDB tab is a browser window made with Microsoft Edge, so ModDB and its
 ads can see as much there as in any other browser.
 
-Its settings, its log and the browser's data are in
+Its settings, its log, the icons and the browser's data are in
     %LOCALAPPDATA%\PeripeteiaModManager
 To get rid of the manager, delete that folder and the program's folder.
 Your mods stay installed.
@@ -75,5 +92,12 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+0.2.0
+- New button "Start game".
+- The list shows the mods' icons from ModDB, animated ones too.
+- Skins for Marie's Wardrobe install like mods and have their own section.
+- The ModDB tab has no sound, ModDB's download window closes by itself, and
+  the manager asks before a link leaves ModDB, because many of them are ads.
+
 0.1.0
 - First version.

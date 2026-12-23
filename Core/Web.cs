@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Threading;
@@ -7,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace PeripeteiaModManager
 {
-    /// <summary>Direct downloads: the mod list and BepInEx. Mods come through the ModDB window instead.</summary>
+    /// <summary>Direct downloads: the mod list, the pictures and BepInEx. Mods come through the ModDB window instead.</summary>
     static class Web
     {
         /// <summary>The BepInEx build the mods are made for, from BepInEx's own server.</summary>
@@ -29,11 +30,15 @@ namespace PeripeteiaModManager
         }
 
         /// <param name="progress">Gets the bytes so far and the full size (0 when unknown).</param>
-        public static async Task Download(string address, string file, Action<long, long> progress, CancellationToken cancel)
+        /// <param name="since">Only download it if it has changed since then.</param>
+        /// <returns>false when it hasn't changed.</returns>
+        public static async Task<bool> Download(string address, string file, Action<long, long> progress, CancellationToken cancel, DateTime? since = null)
         {
             using (var client = Client(1800))
-            using (var answer = await client.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false))
+            using (var question = new HttpRequestMessage(HttpMethod.Get, address) { Headers = { IfModifiedSince = since } })
+            using (var answer = await client.SendAsync(question, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false))
             {
+                if (since != null && answer.StatusCode == HttpStatusCode.NotModified) return false;
                 answer.EnsureSuccessStatusCode();
                 long size = answer.Content.Headers.ContentLength ?? 0, done = 0;
                 using (cancel.Register(answer.Dispose))     // a read that waits for the server only stops this way
@@ -49,6 +54,7 @@ namespace PeripeteiaModManager
                     }
                 }
                 if (size > 0 && done != size) throw new IOException("The download stopped early.");
+                return true;
             }
         }
     }

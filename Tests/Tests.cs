@@ -17,7 +17,12 @@ namespace PeripeteiaModManager.Tests
 
         static int Main(string[] args)
         {
-            if (args.Length == 1 && args[0] == "--pretend-to-be-the-game") { System.Threading.Thread.Sleep(20000); return 0; }
+            if (AppDomain.CurrentDomain.FriendlyName == "Peripeteia.exe")     // a test uses a copy of this program as the game
+            {
+                File.WriteAllText("started.txt", Environment.CurrentDirectory);
+                System.Threading.Thread.Sleep(20000);
+                return 0;
+            }
             root = Path.Combine(Path.GetTempPath(), "pmm-tests");
             if (Directory.Exists(root)) FileSwap.DeleteFolder(root);
             Store.Open(Path.Combine(root, "data"));
@@ -315,6 +320,154 @@ namespace PeripeteiaModManager.Tests
             Same("Guns/Guns.dll Guns/ak.txt", Files("BepInEx/plugins-off"));
         }
 
+        // ---------------------------------------------------------------- skins
+
+        const string InSkins = "Peripeteia/BepInEx/plugins/MariesWardrobe/Skins/";
+
+        static void Wardrobe(string place = "plugins/MariesWardrobe/") => Plugin("Peripeteia/BepInEx/" + place + "MariesWardrobe.dll", Skin.Wardrobe, "1.0.7", "Marie's Wardrobe");
+
+        static void MakeSkin(string folder, string name, string model = "model.glb", string text = null)
+        {
+            Write(folder + "/skin.txt", $"# Marie's Wardrobe skin\n# name = in the skin menu\nname = {name}\nbase = Sneaky\nauthor =\n");
+            Write(folder + "/" + model, text ?? "model of " + name);
+        }
+
+        static string Skins() => string.Join(", ", Skin.In(Skin.Home(game, Mod.In(game))).Select(s => Path.GetFileName(s.Folder) + (s.Name == Path.GetFileName(s.Folder) ? "" : $" ({s.Name})")));
+
+        static void Test_Skins_pack()
+        {
+            Wardrobe();
+            Write("Peripeteia/BepInEx/plugins/MariesWardrobe/Templates/Sneaky/skin.txt", "base = Sneaky");
+            MakeSkin("new/Black beret", "Black beret");
+            MakeSkin("new/Red Polish beret", "Polish beret", "Marie_polish_beret.glb");
+            Write("new/How to use.txt", "x");
+            Write("new/preview.png", "x");
+            using (var package = Package.Open(Zip("new")))
+                Same("0 mods, adds to 0, 2 skins", $"{package.Mods.Count} mods, adds to {package.AddsTo.Count}, {package.Skins.Count} skins");
+            Same("2 skins are installed. Press L in the game for the skin menu.", Install(At("new.zip")));
+            Same("Black beret, Red Polish beret (Polish beret)", Skins());
+            Same("MariesWardrobe.dll Skins/Black beret/model.glb Skins/Black beret/skin.txt Skins/Red Polish beret/Marie_polish_beret.glb Skins/Red Polish beret/skin.txt Templates/Sneaky/skin.txt", Files("BepInEx/plugins/MariesWardrobe"));
+            Same("You already have these 2 skins. Press L in the game for the skin menu.", Install(At("new.zip")));
+            Is(!Directory.Exists(InGame("BepInEx/mod-manager-undo")), "undo folder left behind");
+
+            MakeSkin("one/Blue", "Blue");
+            Same("The skin Blue is installed. Press L in the game for the skin menu.", Install(Zip("one")));
+            Same("You already have the skin Blue. Press L in the game for the skin menu.", Install(At("one.zip")));
+            MakeSkin("more/Blue", "Blue");
+            MakeSkin("more/Green", "Green");
+            Same("1 skin is installed, you already had the other 1. Press L in the game for the skin menu.", Install(Zip("more")));
+
+            Skin.In(InGame("BepInEx/plugins/MariesWardrobe/Skins")).Single(s => s.Name == "Polish beret").Remove();
+            Same("Black beret, Blue, Green", Skins());
+        }
+
+        static void Test_Skins_in_other_layouts()
+        {
+            Wardrobe();
+            MakeSkin("a/My pack 1.2/Skins/A", "A");
+            Write("a/My pack 1.2/readme.txt", "x");
+            Install(Zip("a"));
+            MakeSkin("b/BepInEx/plugins/MariesWardrobe/Skins/B", "B");
+            Write("b/BepInEx/plugins/MariesWardrobe/Skins/README.txt", "x");
+            Write("b/BepInEx/plugins/MariesWardrobe/Skins/B/desktop.ini", "x");
+            using (var package = Package.Open(Zip("b"))) Same("0", package.AddsTo.Count.ToString());       // so there is nothing to ask
+            Install(At("b.zip"));
+            MakeSkin("c", "C: the \"best\"");                                                               // no folder in the zip
+            Install(Zip("c"));
+            MakeSkin("My own folder", "D");                                                                 // unpacked by the player
+            Install(At("My own folder"));
+            Write("e/E/SKIN.TXT", "NAME=E\nBase=Maid\nAuthor = Somebody");
+            Write("e/E/textures/coat.PNG", "x");
+            Write("e/E/work.blend", "x");
+            Install(Zip("e", n => n.Replace('/', '\\')));
+            MakeSkin("f/Red/Beret", "Red beret");                                                           // the same folder name twice
+            MakeSkin("f/Blue/Beret", "Blue beret");
+            Same("2 skins are installed. Press L in the game for the skin menu.", Install(Zip("f")));
+            Same("You already have these 2 skins. Press L in the game for the skin menu.", Install(At("f.zip")));
+            Same("A, B, Beret (Blue beret), Beret 2 (Red beret), C_ the _best_ (C: the \"best\"), E, My own folder (D)", Skins());
+            Same("SKIN.TXT textures/coat.PNG", Files("BepInEx/plugins/MariesWardrobe/Skins/E"));
+            Same("Somebody", Skin.In(InGame("BepInEx/plugins/MariesWardrobe/Skins")).Single(s => s.Name == "E").Author);
+            Same("A/model.glb A/skin.txt B/model.glb B/skin.txt", string.Join(" ", Files("BepInEx/plugins/MariesWardrobe/Skins").Split(' ').Take(4)));
+        }
+
+        static void Test_Skins_and_where_the_wardrobe_is()
+        {
+            MakeSkin("new/Red", "Red");
+            Same("The skin Red is installed, but Marie's Wardrobe is missing.", Install(Zip("new")));
+            Same("Red", Skins());
+            Plugin("mod/BepInEx/plugins/MariesWardrobe/MariesWardrobe.dll", Skin.Wardrobe, "1.0.7", "Marie's Wardrobe");
+            MakeSkin("mod/BepInEx/plugins/MariesWardrobe/Skins/Example", "Example");
+            Same("Marie's Wardrobe 1.0.7 is installed. The skin Example is installed. Press L in the game for the skin menu.", Install(Zip("mod")));
+            Same("Example, Red", Skins());
+
+            Mod.In(game).Single().Switch(game, false);
+            Same("Example, Red", Skins());
+            MakeSkin("new2/Blue", "Blue");
+            Same("The skin Blue is installed, but Marie's Wardrobe is switched off.", Install(Zip("new2")));
+            Same("", Files("BepInEx/plugins"));
+            Mod.In(game).Single().Switch(game, true);
+            Same("Blue, Example, Red", Skins());
+
+            FileSwap.DeleteFolder(InGame("BepInEx/plugins"));
+            Wardrobe("plugins/");               // the DLL lies loose, so the mod looks next to it
+            Install(At("new.zip"));
+            Same("MariesWardrobe.dll Skins/Red/model.glb Skins/Red/skin.txt", Files("BepInEx/plugins"));
+        }
+
+        static void Test_Skins_updated()
+        {
+            Wardrobe();
+            MakeSkin(InSkins + "Red", "Red", "a-red-v1.glb", "old");
+            Write(InSkins + "Red/mine.png", "the player's own");
+            MakeSkin(InSkins + "Beret", "Somebody else's");
+            Directory.CreateDirectory(At(InSkins + "Empty"));
+            MakeSkin("new/Red", "Red", "red-v2.glb", "new");
+            MakeSkin("new/Beret", "Beret");
+            MakeSkin("new/Empty", "Empty");
+            Same("3 skins are installed. Press L in the game for the skin menu.", Install(Zip("new")));
+            Same("Beret (Somebody else's), Beret 2 (Beret), Empty, Red", Skins());
+            Same("mine.png red-v2.glb skin.txt", Files("BepInEx/plugins/MariesWardrobe/Skins/Red"));       // the old model would be shown instead of the new one
+            Same("You already have these 3 skins. Press L in the game for the skin menu.", Install(At("new.zip")));
+
+            MakeSkin("newer/Red", "Red", "red-v3.glb", "newest");
+            MakeSkin("newer/Empty", "Empty", "model.glb", "changed");
+            var before = Files();
+            using (File.Open(At(InSkins + "Red/skin.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                bool threw = false;
+                try { Install(Zip("newer")); } catch (IOException) { threw = true; }
+                Is(threw, "a locked file should make it fail");
+            }
+            Same(before, Files());
+            Same("model of Empty", File.ReadAllText(At(InSkins + "Empty/model.glb")));
+            Same("2 skins are installed. Press L in the game for the skin menu.", Install(At("newer.zip")));
+            Same("mine.png red-v3.glb skin.txt", Files("BepInEx/plugins/MariesWardrobe/Skins/Red"));
+        }
+
+        static void Test_Skins_are_no_way_around_the_questions()
+        {
+            Wardrobe();
+            MakeSkin("a/Red", "Red");
+            Plugin("a/Red/evil.dll", "evil", "1");
+            using (var package = Package.Open(Zip("a"))) Same("evil", string.Join(" ", package.Mods.Select(m => m.Main.Guid)));      // unknown, so the player is asked
+            MakeSkin("b/BepInEx/plugins/MariesWardrobe/Skins/Blue", "Blue");
+            Write("b/BepInEx/plugins/MariesWardrobe/Skins/Blue/library.dll", "x");
+            Write("b/BepInEx/plugins/MariesWardrobe/Skins/Blue/run.exe", "x");
+            using (var package = Package.Open(Zip("b"))) Same("MariesWardrobe", string.Join(" ", package.AddsTo));
+            MakeSkin("c/Green", "Green");
+            Write("c/Green/library.dll", "x");
+            Write("c/Green/run.bat", "x");
+            Install(Zip("c"));
+            Same("model.glb skin.txt", Files("BepInEx/plugins/MariesWardrobe/Skins/Green"));
+
+            Write("d/Red/skin.txt", "name = Red");      // without a base outfit it isn't one
+            Write("d/Red/a.png", "x");
+            Fails(() => Install(Zip("d")), "no mod in this file");
+            Write("e/MariesWardrobe/Templates/Sneaky/skin.txt", "name = Sneaky\nbase = Sneaky");
+            Fails(() => Install(Zip("e")), "no mod in this file");
+            Same("Green", Skins());
+        }
+
         // ---------------------------------------------------------------- BepInEx
 
         static void Test_BepInEx()
@@ -384,22 +537,45 @@ namespace PeripeteiaModManager.Tests
             Same("a 1.0 on, a 0.9 off, other 1.0 off", Installed());
         }
 
+        static void Test_What_starts_the_game()
+        {
+            Same(InGame("Peripeteia.exe"), game.Starter);
+
+            var steam = new Game(At("library/steamapps/common/Peripeteia"));
+            Same(At("library/steamapps/common/Peripeteia/Peripeteia.exe"), steam.Starter);      // Steam doesn't know it any more
+            Write("library/steamapps/appmanifest_1437760.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"1437760\"\n\t\"installdir\"\t\t\"Peripeteia\"\n}\n");
+            Same("steam://rungameid/1437760", steam.Starter);
+            Same("steam://rungameid/1437760", new Game(At("library/steamapps/common/peripeteia/")).Starter);
+            Same(At("library/steamapps/common/Peripeteia old/Peripeteia.exe"), new Game(At("library/steamapps/common/Peripeteia old")).Starter);
+            Same(@"D:\Peripeteia.exe", new Game(@"D:\").Starter);
+        }
+
         static void Test_Nothing_changes_while_the_game_runs()
         {
             Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "a", "1.0");
             Plugin("new/BepInEx/plugins/A/A.dll", "a", "1.1");
             Zip("new");
-            File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, InGame("Peripeteia.exe"), true);
-            using (var running = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(InGame("Peripeteia.exe"), "--pretend-to-be-the-game")
-                   { UseShellExecute = false, CreateNoWindow = true }))
+            MakeSkin("skins/Red", "Red");
+            // this program is the game, changed to one without a console window
+            var program = File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            program[BitConverter.ToInt32(program, 0x3C) + 0x5C] = 2;
+            File.WriteAllBytes(InGame("Peripeteia.exe"), program);
+
+            game.Start();
+            for (int i = 0; i < 100 && !File.Exists(InGame("started.txt")); i++) System.Threading.Thread.Sleep(50);
+            using (var running = System.Diagnostics.Process.GetProcessesByName("Peripeteia").Single(p => p.MainModule.FileName.Equals(InGame("Peripeteia.exe"), StringComparison.OrdinalIgnoreCase)))
             {
-                System.Threading.Thread.Sleep(300);
                 try
                 {
+                    System.Threading.Thread.Sleep(100);
+                    Same(game.Folder, File.ReadAllText(InGame("started.txt")));      // the game looks for its files in the folder it is started in
+                    Fails(() => game.Start(), "is running already");
                     Fails(() => Install(At("new.zip")), "is running");
                     Fails(() => Mod.In(game).Single().Switch(game, false), "is running");
                     Fails(() => Mod.In(game).Single().Remove(game), "is running");
                     Same("a 1.0 on", Installed());
+                    Install(Zip("skins"));          // Marie's Wardrobe takes new skins at any time
+                    Skin.In(InGame("BepInEx/plugins/MariesWardrobe/Skins")).Single().Remove();
                     new Game(At("another game folder")).MustBeClosed();
                 }
                 finally { running.Kill(); running.WaitForExit(); }
@@ -434,21 +610,20 @@ namespace PeripeteiaModManager.Tests
 
         static void Test_Download()
         {
-            var data = new byte[3_000_000];
-            new Random(2).NextBytes(data);
+            var data = Noise(3_000_000, 2);
             long last = 0, size = 0;
             Action<long, long> progress = (d, s) => { last = d; size = s; };
 
-            Web.Download(Serve(data, data.Length), At("ok.bin"), progress, default).Wait();
+            Web.Download(Serve(Answer("200 OK", data)), At("ok.bin"), progress, default).Wait();
             Is(File.ReadAllBytes(At("ok.bin")).SequenceEqual(data), "the file is different");
             Same("3000000 of 3000000", $"{last} of {size}");
 
-            Is(Broken(() => Web.Download(Serve(data, data.Length * 2), At("cut.bin"), progress, default).Wait()), "half a file should be a mistake");
-            Is(Broken(() => Web.Download(Serve(data, -1), At("404.bin"), progress, default).Wait()), "404 should be a mistake");
+            Is(Broken(() => Web.Download(Serve(Answer("200 OK", data, 1000)), At("cut.bin"), progress, default).Wait()), "half a file should be a mistake");
+            Is(Broken(() => Web.Download(Serve(Answer("404 Not Found")), At("404.bin"), progress, default).Wait()), "404 should be a mistake");
 
             var stop = new System.Threading.CancellationTokenSource(500);
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            Is(Broken(() => Web.Download(Serve(data, data.Length * 2, 10000), At("silent.bin"), progress, stop.Token).Wait()), "should have stopped");
+            Is(Broken(() => Web.Download(Serve(Answer("200 OK", data, 1000, 10000)), At("silent.bin"), progress, stop.Token).Wait()), "should have stopped");
             Is(clock.ElapsedMilliseconds < 4000, $"Cancel took {clock.ElapsedMilliseconds} ms");
         }
 
@@ -457,28 +632,41 @@ namespace PeripeteiaModManager.Tests
             try { action(); return false; } catch (AggregateException) { return true; }
         }
 
-        /// <summary>A web server for one answer.</summary>
-        /// <param name="size">The size it says the file has, -1 for "not found".</param>
-        /// <param name="silence">How long it does nothing after sending the data.</param>
-        static string Serve(byte[] data, long size, int silence = 0)
+        static byte[] Noise(int size, int seed) => new byte[size].Also(new Random(seed).NextBytes);
+
+        static readonly List<string> asked = new List<string>();
+
+        /// <summary>A web server that gives these answers, one after the other, and then is gone. It writes down what it was asked.</summary>
+        static string Serve(params Action<Stream>[] answers)
         {
+            asked.Clear();
             var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
             server.Start();
             System.Threading.Tasks.Task.Run(() =>
             {
-                using (var client = server.AcceptTcpClient())
-                using (var stream = client.GetStream())
-                {
-                    stream.Read(new byte[8192], 0, 8192);
-                    var head = System.Text.Encoding.ASCII.GetBytes(size < 0 ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n" : $"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
-                    stream.Write(head, 0, head.Length);
-                    if (size >= 0) stream.Write(data, 0, data.Length);
-                    System.Threading.Thread.Sleep(silence);
-                }
+                foreach (var answer in answers)
+                    using (var client = server.AcceptTcpClient())
+                    using (var stream = client.GetStream())
+                    {
+                        var question = new byte[8192];
+                        asked.Add(System.Text.Encoding.ASCII.GetString(question, 0, stream.Read(question, 0, question.Length)));
+                        answer(stream);
+                    }
                 server.Stop();
             });
             return $"http://127.0.0.1:{((System.Net.IPEndPoint)server.LocalEndpoint).Port}/";
         }
+
+        /// <param name="missing">How much more data it promises than it sends.</param>
+        /// <param name="silence">How long it does nothing after sending the data.</param>
+        static Action<Stream> Answer(string status, byte[] data = null, long missing = 0, int silence = 0) => stream =>
+        {
+            data = data ?? new byte[0];
+            var head = System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {data.Length + missing}\r\n\r\n");
+            stream.Write(head, 0, head.Length);
+            stream.Write(data, 0, data.Length);
+            System.Threading.Thread.Sleep(silence);
+        };
 
         static void Test_ModDB_addresses()
         {
@@ -487,6 +675,60 @@ namespace PeripeteiaModManager.Tests
                 Is(!ModDB.Owns(other) && !ModDB.IsPage(other) && !ModDB.IsWaitingPage(other), $"does not belong to ModDB: {other}");
             Is(ModDB.IsWaitingPage("https://www.moddb.com/addons/start/322756?referer=x"), "waiting page");
             Is(!ModDB.IsWaitingPage(ModDB.Addons + "/x?a=/start/") && !ModDB.IsPage("http://www.moddb.com/"), "no waiting page, no safe page");
+        }
+
+        // ---------------------------------------------------------------- pictures
+
+        static void Test_Pictures()
+        {
+            Is(Pictures.IsAddress("https://media.moddb.com/cache/images/downloads/1/323/322756/crop_120x90/a.gif"), "ModDB's own picture");
+            foreach (var bad in new[] { "http://media.moddb.com/a.gif", "https://media.moddb.com.evil.example/a.gif", "https://evil.example/https://media.moddb.com/a.gif", "a.gif", "", null })
+                Is(!Pictures.IsAddress(bad), $"not a picture on ModDB: {bad}");
+
+            byte[] first = Noise(200_000, 3), second = Noise(150_000, 4);
+            void Age(string file) => File.SetLastWriteTime(file, DateTime.Now.AddDays(-8));
+            var address = Serve(Answer("200 OK", first), Answer("304 Not Modified"), Answer("200 OK", second), Answer("200 OK", first, second.Length)) + "x/a.gif";
+
+            var picture = Pictures.Get(address).Result;
+            Is(File.ReadAllBytes(picture).SequenceEqual(first), "the picture is different");
+            Same(picture, Pictures.Get(address).Result);
+            Same("1 questions", asked.Count + " questions");                // the second time it came from the folder
+
+            Age(picture);                                                 // a week later: ModDB says it's the same
+            Same(picture, Pictures.Get(address).Result);
+            Is(asked.Count == 2 && asked[1].Contains("If-Modified-Since: ") && File.ReadAllBytes(picture).SequenceEqual(first), "should have asked whether it changed");
+            Same(picture, Pictures.Get(address).Result);
+            Same("2 questions", asked.Count + " questions");                // good for another week
+
+            Age(picture);                                                 // and now there is another one
+            Is(File.ReadAllBytes(Pictures.Get(address).Result).SequenceEqual(second), "should be the new picture");
+            Age(picture);                                                 // the connection breaks
+            Is(File.ReadAllBytes(Pictures.Get(address).Result).SequenceEqual(second), "should have kept the old one");
+            Age(picture);                                                 // no internet at all
+            Is(File.ReadAllBytes(Pictures.Get(address).Result).SequenceEqual(second), "should have kept the old one");
+            Is(Broken(() => Pictures.Get(address + "2").Wait()), "a new picture without internet");
+        }
+
+        static void Test_The_feed()
+        {
+            string Item(string name, string page, string picture) => $"<item><title>{name}</title><link>https://www.moddb.com/games/peripeteia/addons/{page}</link>"
+                + (picture == null ? "" : $"<enclosure url=\"{picture}\" length=\"0\" type=\"image/gif\" />") + "</item>";
+            const string images = "https://media.moddb.com/cache/images/downloads/1/";
+            var text = "<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>Addon files RSS feed &#45; Peripeteia - ModDB</title>"
+                + Item("Marie&#039;s Wardrobe", "maries-wardrobe", images + "2/thumb_620x2000/mw.png") + Item("GUN PACK", "gun-pack", images + "3/other_size/g.gif")
+                + Item("Elsewhere", "elsewhere", "https://evil.example/x.gif") + Item("Without", "without", null) + "</channel></rss>";
+            var feed = Feed.Parse(text);
+            Same(images + "2/crop_120x90/mw.png", feed.Picture("https://www.moddb.com/games/peripeteia/addons/maries-wardrobe", "another name"));
+            Same(images + "3/other_size/g.gif", feed.Picture(null, "Gun Pack"));                // not in the mod list, but the same name
+            Is(feed.Picture("https://www.moddb.com/games/peripeteia/addons/x", "GUN PACK") == null, "the page counts, not the name");
+            Is(feed.Picture(null, "Elsewhere") == null && feed.Picture(null, "Without") == null && feed.Picture(null, null) == null, "no picture");
+
+            Feed.Address = Serve(Answer("200 OK", System.Text.Encoding.UTF8.GetBytes(text)), Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE html><title>Just a moment...")));
+            Is(Feed.Local().Picture(null, "GUN PACK") == null, "nothing saved yet");
+            Is(Feed.Download().Result.Picture(null, "GUN PACK") != null && Feed.Local().Picture(null, "GUN PACK") != null, "downloaded and saved");
+            Is(Feed.Download().Result == null && asked.Count == 1, "asked again too early");
+            File.SetLastWriteTime(Path.Combine(Store.Folder, "addons.xml"), DateTime.Now.AddHours(-4));
+            Is(Feed.Download().Result == null && asked.Count == 2 && Feed.Local().Picture(null, "GUN PACK") != null, "a web page instead of the feed");
         }
 
         // ---------------------------------------------------------------- versions and the list
@@ -506,8 +748,11 @@ namespace PeripeteiaModManager.Tests
             var list = ModList.Parse("{\"updated\":\"2026-12-23\",\"something new\":[1],\"mods\":["
                 + "{\"name\":\"A\",\"guid\":\"a.b\",\"version\":\"1.0\",\"page\":\"" + page + "\"},"
                 + "{\"name\":\"no guid\",\"version\":\"1.0\",\"page\":\"" + page + "\"},"
+                + "{\"name\":\"B\",\"guid\":\"b\",\"version\":\"1.0\",\"page\":\"" + page + "\",\"picture\":\"https://evil.example/x.png\"},"
+                + "{\"name\":\"C\",\"guid\":\"c\",\"version\":\"1.0\",\"page\":\"" + page + "\",\"picture\":\"https://media.moddb.com/x.png\"},"
                 + "{\"name\":\"elsewhere\",\"guid\":\"c\",\"version\":\"1.0\",\"page\":\"https://moddb.com.evil.example/x\"}]}");
-            Same("A", string.Join(",", list.Mods.Select(m => m.Name)));
+            Same("A,B,C", string.Join(",", list.Mods.Select(m => m.Name)));
+            Is(list.Mods[1].Picture == null && list.Mods[2].Picture != null, "only pictures from ModDB");
             Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "A.B", "1.0");
             Same("A", list.Find(Mod.In(game).Single()).Name);
             foreach (var broken in new[] { "", "{", "[]", "{\"mods\":3}", "{\"updated\":\"x\"}", "404: Not Found" })
@@ -516,6 +761,27 @@ namespace PeripeteiaModManager.Tests
                 try { ModList.Parse(broken); } catch (Exception e) when (!(e is NullReferenceException)) { threw = true; }
                 Is(threw, $"should not be taken as a list: {broken}");
             }
+        }
+
+        static void Test_A_newer_list_without_pictures()
+        {
+            string List(string version, string picture) => "{\"updated\":\"2026-12-23\",\"mods\":[{\"name\":\"A\",\"guid\":\"a\",\"version\":\"" + version + "\",\"page\":\"https://www.moddb.com/games/peripeteia/addons/x\""
+                + (picture == null ? "" : ",\"picture\":\"https://media.moddb.com/" + picture + "\"") + "},"
+                + "{\"name\":\"New\",\"guid\":\"new" + version + "\",\"version\":\"1.0\",\"page\":\"https://www.moddb.com/games/peripeteia/addons/y\"}]}";
+            string Shown() => string.Join(", ", ModList.Local().Mods.Select(m => m.Version + " " + (m.Picture ?? "none").Split('/').Last()));
+            string bundled = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "modlist.json"), saved = Path.Combine(Store.Folder, "modlist.json");
+            Directory.CreateDirectory(Store.Folder);
+            Same("", Shown());                                  // no list at all
+            File.WriteAllText(saved, List("1.1", null));
+            Same("1.1 none, 1.0 none", Shown());                // nothing came with the manager
+            try
+            {
+                File.WriteAllText(bundled, List("1.0", "came-with-it.png"));
+                Same("1.1 came-with-it.png, 1.0 none", Shown());
+                File.WriteAllText(saved, List("1.1", "newer.png"));
+                Same("1.1 newer.png, 1.0 none", Shown());
+            }
+            finally { File.Delete(bundled); }
         }
 
         static void Test_The_real_mod_list()
@@ -530,6 +796,7 @@ namespace PeripeteiaModManager.Tests
             Is(list.Mods.Select(m => m.Page).Distinct().Count() == list.Mods.Count, "a page is in the list twice");
             foreach (var mod in list.Mods)
                 Is(!string.IsNullOrEmpty(mod.About) && !string.IsNullOrEmpty(mod.Author) && !string.IsNullOrEmpty(mod.WorksWith), $"{mod.Name} lacks something");
+            Same("", string.Join(", ", list.Mods.Where(m => m.Picture == null).Select(m => m.Name + " has no picture")));
         }
 
         static T Also<T>(this T value, Action<T> action) { action(value); return value; }

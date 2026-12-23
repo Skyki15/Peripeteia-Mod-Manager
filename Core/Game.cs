@@ -49,9 +49,16 @@ namespace PeripeteiaModManager
             for (var d = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory); d != null; d = d.Parent) yield return d.FullName;
             foreach (var library in SteamLibraries())
             {
-                var folder = Regex.Match(ReadText(Path.Combine(library, "steamapps", $"appmanifest_{SteamId}.acf")), "\"installdir\"\\s+\"([^\"]+)\"");
-                yield return Path.Combine(library, "steamapps", "common", folder.Success ? folder.Groups[1].Value : "Peripeteia");
+                var apps = Path.Combine(library, "steamapps");
+                yield return Path.Combine(apps, "common", SteamFolder(apps) ?? "Peripeteia");
             }
+        }
+
+        /// <summary>The name of the folder Steam installed the game into, null when it isn't in this library.</summary>
+        static string SteamFolder(string apps)
+        {
+            var folder = Regex.Match(ReadText(Path.Combine(apps, $"appmanifest_{SteamId}.acf")), "\"installdir\"\\s+\"([^\"]+)\"");
+            return folder.Success ? folder.Groups[1].Value : null;
         }
 
         static IEnumerable<string> SteamLibraries()
@@ -80,8 +87,34 @@ namespace PeripeteiaModManager
             return Directory.Exists(interop) && Directory.EnumerateFiles(interop, "*.dll").Any() ? Loader.Ready : Loader.NeverStarted;
         }
 
+        /// <summary>
+        /// What starts this copy of the game. Steam's own gets started by Steam, with the player's launch options, the overlay and
+        /// the play time. Any other copy is started directly.
+        /// </summary>
+        public string Starter
+        {
+            get
+            {
+                var common = Path.GetDirectoryName(Folder.TrimEnd('\\'));
+                var apps = common == null ? null : Path.GetDirectoryName(common);
+                return apps != null && Path.GetFileName(Folder.TrimEnd('\\')).Equals(SteamFolder(apps), StringComparison.OrdinalIgnoreCase)
+                    ? "steam://rungameid/" + SteamId : Path.Combine(Folder, "Peripeteia.exe");
+            }
+        }
+
+        public void Start()
+        {
+            if (IsRunning()) throw new UserError("Peripeteia is running already.");
+            Process.Start(new ProcessStartInfo(Starter) { UseShellExecute = true, WorkingDirectory = Folder })?.Dispose();
+        }
+
         /// <summary>Windows locks the files of loaded mods, so nothing can be changed while the game runs.</summary>
         public void MustBeClosed()
+        {
+            if (IsRunning()) throw new UserError("Peripeteia is running. Close the game first, then try again.");
+        }
+
+        bool IsRunning()
         {
             foreach (var process in Process.GetProcessesByName("Peripeteia"))
                 using (process)
@@ -89,9 +122,9 @@ namespace PeripeteiaModManager
                     string file = null;
                     try { file = process.MainModule?.FileName; }
                     catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is InvalidOperationException) { }
-                    if (file == null || string.Equals(Path.GetDirectoryName(file), Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-                        throw new UserError("Peripeteia is running. Close the game first, then try again.");
+                    if (file == null || string.Equals(Path.GetDirectoryName(file), Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return true;
                 }
+            return false;
         }
     }
 }
