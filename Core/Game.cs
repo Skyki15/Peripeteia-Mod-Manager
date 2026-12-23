@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace PeripeteiaModManager
+{
+    /// <summary>State of BepInEx, the program inside the game that loads the mods.</summary>
+    enum Loader
+    {
+        Missing,
+        /// <summary>BepInEx 5 or a Mono version. Peripeteia needs BepInEx 6 for IL2CPP.</summary>
+        Wrong,
+        /// <summary>Installed, but the game hasn't been started with it yet.</summary>
+        NeverStarted,
+        Ready
+    }
+
+    /// <summary>The game folder and what is in it.</summary>
+    sealed class Game
+    {
+        const string SteamId = "1437760";
+
+        public string Folder { get; }
+        public string BepInEx => Path.Combine(Folder, "BepInEx");
+        public string Plugins => Path.Combine(BepInEx, "plugins");
+        /// <summary>Mods that are switched off wait here. BepInEx only loads what is in "plugins".</summary>
+        public string Off => Path.Combine(BepInEx, "plugins-off");
+
+        public Game(string folder) => Folder = Path.GetFullPath(folder);
+
+        public static bool IsGame(string folder) =>
+            !string.IsNullOrEmpty(folder) && File.Exists(Path.Combine(folder, "Peripeteia.exe"));
+
+        /// <returns>null when the game isn't found.</returns>
+        public static Game Find(string saved)
+        {
+            var folder = Candidates(saved).FirstOrDefault(IsGame);
+            return folder == null ? null : new Game(folder);
+        }
+
+        static IEnumerable<string> Candidates(string saved)
+        {
+            yield return saved;
+            // the manager may have been unpacked into the game folder
+            for (var d = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory); d != null; d = d.Parent) yield return d.FullName;
+            foreach (var library in SteamLibraries())
+            {
+                var folder = Regex.Match(ReadText(Path.Combine(library, "steamapps", $"appmanifest_{SteamId}.acf")), "\"installdir\"\\s+\"([^\"]+)\"");
+                yield return Path.Combine(library, "steamapps", "common", folder.Success ? folder.Groups[1].Value : "Peripeteia");
+            }
+        }
+
+        static IEnumerable<string> SteamLibraries()
+        {
+            var steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string
+                     ?? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
+            if (steam == null) yield break;
+            yield return steam.Replace('/', '\\');
+            foreach (Match m in Regex.Matches(ReadText(Path.Combine(steam, "steamapps", "libraryfolders.vdf")), "\"path\"\\s+\"([^\"]+)\""))
+                yield return m.Groups[1].Value.Replace(@"\\", @"\");
+        }
+
+        static string ReadText(string file)
+        {
+            try { return File.Exists(file) ? File.ReadAllText(file) : ""; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return ""; }
+        }
+
+        public Loader CheckLoader()
+        {
+            var core = Path.Combine(BepInEx, "core");
+            if (!File.Exists(Path.Combine(core, "BepInEx.Unity.IL2CPP.dll")))
+                return Directory.Exists(core) && Directory.EnumerateFiles(core, "BepInEx*.dll").Any() ? Loader.Wrong : Loader.Missing;
+            if (!File.Exists(Path.Combine(Folder, "winhttp.dll"))) return Loader.Missing;   // starts BepInEx with the game
+            var interop = Path.Combine(BepInEx, "interop");
+            return Directory.Exists(interop) && Directory.EnumerateFiles(interop, "*.dll").Any() ? Loader.Ready : Loader.NeverStarted;
+        }
+
+        /// <summary>Windows locks the files of loaded mods, so nothing can be changed while the game runs.</summary>
+        public void MustBeClosed()
+        {
+            foreach (var process in Process.GetProcessesByName("Peripeteia"))
+                using (process)
+                {
+                    string file = null;
+                    try { file = process.MainModule?.FileName; }
+                    catch (Exception e) when (e is System.ComponentModel.Win32Exception || e is InvalidOperationException) { }
+                    if (file == null || string.Equals(Path.GetDirectoryName(file), Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                        throw new UserError("Peripeteia is running. Close the game first, then try again.");
+                }
+        }
+    }
+}

@@ -1,0 +1,348 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+
+namespace PeripeteiaModManager
+{
+    /// <summary>The list of mods and everything that changes the game folder. The ModDB part is in MainWindow.Browser.cs.</summary>
+    public partial class MainWindow : Window
+    {
+        readonly Settings settings = Store.LoadSettings();
+        readonly SemaphoreSlim work = new SemaphoreSlim(1, 1);     // one change to the game folder at a time
+        Game game;
+        ModList list = ModList.Local();
+        string shown;                                              // what the list shows now
+        int scans;
+        CancellationTokenSource loaderDownload;
+
+        /// <param name="folder">The game folder to use instead of the one that is found.</param>
+        public MainWindow(string folder)
+        {
+            InitializeComponent();
+            App.DarkTitle(this);
+            Width = Math.Min(Width, SystemParameters.WorkArea.Width);       // small laptop screens
+            Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+            game = folder == null ? Game.Find(settings.GameFolder) : Game.IsGame(folder) ? new Game(folder) : null;
+            Loaded += Window_Loaded;
+            Activated += async (s, e) => { if (IsLoaded && work.CurrentCount > 0) await Refresh(); };
+            Closing += Window_Closing;
+            unused.Tick += Browser_Unused;
+        }
+
+        async void Window_Loaded(object sender, RoutedEventArgs e)
+        {
+            await Refresh();
+            var online = await ModList.Download();
+            if (online != null) list = online;
+            Tell((online == null ? "The online mod list can't be reached. This one is from " : "Mod list from ") + list.Updated + ".");
+            if (Versions.Compare(Web.ManagerVersion, list.ManagerVersion) < 0 && list.ManagerPage != null)
+                ManagerUpdate.Inlines.Add($"Version {list.ManagerVersion} of this manager is out");
+            await Refresh();
+        }
+
+        void Window_Closing(object sender, CancelEventArgs e)
+        {
+            if (work.CurrentCount > 0) return;
+            e.Cancel = true;
+            Tell("Files are being copied. Close the manager when that is done.");
+        }
+
+        // ---------------------------------------------------------------- showing
+
+        async Task Refresh()
+        {
+            var current = game;
+            int scan = ++scans;
+            var installed = new List<Mod>();
+            try { if (current != null) installed = await Task.Run(() => Mod.In(current)); }
+            catch (Exception e)
+            {
+                Store.Log("Reading the mods: " + e);
+                Tell("The mods in the game folder can't be read: " + e.Message);
+            }
+            if (scan != scans) return;      // a newer look at the folder is on its way
+
+            FolderButton.Content = game?.Folder ?? "Choose the game folder";
+            ShowNotice();
+
+            var now = list.GetHashCode() + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version));
+            if (now == shown) return;
+            shown = now;
+
+            var rows = new List<ModRow>();
+            var missing = new List<ListedMod>(list.Mods);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mod in installed.OrderByDescending(m => m.On).ThenByDescending(m => m.Main.Version, Comparer<string>.Create(Versions.Compare)))
+            {
+                var listed = list.Find(mod);
+                missing.Remove(listed);
+                rows.Add(new ModRow(mod, listed, list.GameUpdate, !seen.Add(mod.Main.Guid)));
+            }
+            rows.AddRange(missing.Select(m => new ModRow(null, m, list.GameUpdate, false)));
+
+            var lines = new List<object>();
+            foreach (var group in new[] { ModRow.Updates, ModRow.Installed, ModRow.More })
+            {
+                var part = rows.Where(r => r.Group == group).OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (part.Count == 0) continue;
+                lines.Add(new Heading { Text = group, Count = part.Count });
+                lines.AddRange(part);
+            }
+            Rows.ItemsSource = lines;
+        }
+
+        /// <summary>The bar at the top when mods can't work yet.</summary>
+        void ShowNotice()
+        {
+            string text = null, button = null;
+            if (game == null)
+            {
+                text = "Peripeteia wasn't found on this PC. Show the manager where it is.";
+                button = "Choose the game folder";
+            }
+            else
+                switch (game.CheckLoader())
+                {
+                    case Loader.Missing:
+                        text = "BepInEx is missing. Mods need it to run.";
+                        button = "Install BepInEx";
+                        break;
+                    case Loader.Wrong:
+                        text = "This BepInEx is not the one for Peripeteia, so no mod will load.";
+                        button = "Install the right one";
+                        break;
+                    case Loader.NeverStarted:
+                        text = "Start the game once so that BepInEx can set itself up. The first start takes a few minutes and needs the internet.";
+                        break;
+                }
+            Notice.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+            NoticeText.Text = text;
+            NoticeButton.Content = button;
+            NoticeButton.Visibility = button == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void Tell(string text) => StatusText.Text = text;
+
+        void ShowProgress(string text, long done, long size)
+        {
+            string Megabytes(long bytes) => (bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
+            Tell(size > 0 ? $"{text}, {Megabytes(done)} of {Megabytes(size)} MB" : $"{text}, {Megabytes(done)} MB");
+            Progress.IsIndeterminate = size <= 0;
+            Progress.Value = size > 0 ? (double)done / size : 0;
+            Progress.Visibility = CancelButton.Visibility = Visibility.Visible;
+        }
+
+        void HideProgress() => Progress.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+
+        // ---------------------------------------------------------------- changing the game folder
+
+        bool HaveGame()
+        {
+            if (game == null) ChooseFolder();
+            return game != null;
+        }
+
+        /// <summary>Unpacks a file, asks when something about it is odd, and installs it.</summary>
+        /// <param name="wanted">The mod whose page it was downloaded from.</param>
+        /// <param name="mine">The manager downloaded it and cleans it up.</param>
+        async Task InstallFile(string file, ListedMod wanted = null, bool mine = false)
+        {
+            await Task.Yield();     // lets the browser or Explorer go on before a question opens
+            if (!HaveGame()) { Tell("Nothing was installed."); return; }
+            var target = game;
+            await work.WaitAsync();
+            try
+            {
+                Tell($"Installing {Path.GetFileName(file)}...");
+                using (var package = await Task.Run(() => Package.Open(file)))
+                {
+                    var doubts = Doubts(package, await Task.Run(() => Mod.In(target)), wanted, file);
+                    if (doubts.Count > 0 && !AskWindow.Ask(this, "Install this file?", string.Join("\n\n", doubts), "Install"))
+                        Tell("Nothing was installed.");
+                    else
+                    {
+                        Tell(await Task.Run(() => package.Install(target)));
+                        if (wanted != null && wanted == this.wanted && package.Mods.Any(m => m.Has(wanted.Guid))) ModsTab.IsChecked = true;
+                    }
+                }
+                if (mine) File.Delete(file);
+            }
+            catch (Exception e)
+            {
+                Tell("Nothing was installed.");
+                Store.Log($"Installing {file}: {e}");
+                if (!mine) AskWindow.Say(this, "Not installed", Explain(e));
+                else if (AskWindow.Ask(this, "Not installed", Explain(e), "Show the downloaded file", "Close"))
+                    Process.Start("explorer.exe", $"/select,\"{file}\"");
+            }
+            finally { work.Release(); }
+            await Refresh();
+        }
+
+        /// <summary>What the player should know before this file goes into the game.</summary>
+        List<string> Doubts(Package package, List<Mod> present, ListedMod wanted, string file)
+        {
+            var doubts = new List<string>();
+            foreach (var mod in package.Mods)
+            {
+                var have = present.Where(mod.IsCopyOf).OrderByDescending(m => m.On).FirstOrDefault();
+                if (have != null && Versions.Compare(mod.Main.Version, have.Main.Version) < 0)
+                    doubts.Add($"{mod.Main.Name} {mod.Main.Version} is older than the {have.Main.Version} you have.");
+            }
+            var unknown = package.Mods.Where(m => list.Find(m) == null).Select(m => m.Main.Name).ToList();
+            if (unknown.Count > 0)
+                doubts.Add($"Not in the mod list: {string.Join(", ", unknown)}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from.");
+            if (package.Mods.Count == 0 && package.AddsTo.Count > 0)
+                doubts.Add($"There is no mod in this file, only files for {string.Join(", ", package.AddsTo)}.");
+            if (!string.IsNullOrEmpty(wanted?.Md5) && package.Mods.Any(m => m.Has(wanted.Guid) && Versions.Compare(m.Main.Version, wanted.Version) == 0) && !wanted.Md5.Trim().Equals(Md5(file), StringComparison.OrdinalIgnoreCase))
+                doubts.Add($"This is not the {wanted.Name} {wanted.Version} that was checked for the mod list. Its file was changed.");
+            return doubts;
+        }
+
+        static string Md5(string file)
+        {
+            using (var md5 = MD5.Create())
+            using (var stream = File.OpenRead(file))
+                return string.Concat(md5.ComputeHash(stream).Select(b => b.ToString("x2")));
+        }
+
+        async Task Change(Func<string> change)
+        {
+            await work.WaitAsync();
+            try { Tell(await Task.Run(change)); }
+            catch (Exception e)
+            {
+                Store.Log(e.ToString());
+                AskWindow.Say(this, "That didn't work", Explain(e));
+            }
+            finally { work.Release(); }
+            shown = null;       // a switch that failed has to go back
+            await Refresh();
+        }
+
+        static string Explain(Exception e) => e is UserError ? e.Message
+            : $"{e.Message}\n\nNothing was changed. If the game or another program is using these files, close it and try again.";
+
+        // ---------------------------------------------------------------- buttons
+
+        static ModRow RowOf(object sender) => (ModRow)((FrameworkElement)sender).DataContext;
+
+        async void Get_Click(object sender, RoutedEventArgs e)
+        {
+            if (HaveGame()) await OpenPage(RowOf(sender).Listed.Page, RowOf(sender).Listed);
+        }
+
+        async void Page_Click(object sender, RoutedEventArgs e) => await OpenPage(RowOf(sender).Listed.Page, RowOf(sender).Listed);
+
+        async void Switch_Changed(object sender, RoutedEventArgs e)
+        {
+            var row = RowOf(sender);
+            bool on = ((CheckBox)sender).IsChecked == true;
+            if (on == row.IsOn) return;     // the list is only being drawn
+            await Change(() => { row.Mod.Switch(game, on); return $"{row.Title} is {(on ? "on" : "off")} the next time you start the game."; });
+        }
+
+        async void Remove_Click(object sender, RoutedEventArgs e)
+        {
+            var row = RowOf(sender);
+            if (AskWindow.Ask(this, "Remove this mod?", $"{row.Title} goes to the Recycle Bin, with everything in its folder:\n{row.Mod.Path}\n\nIts settings stay, in case you install it again.", "Remove"))
+                await Change(() => { row.Mod.Remove(game); return $"{row.Title} is in the Recycle Bin."; });
+        }
+
+        async void InstallFile_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog { Title = "Install a mod you downloaded", Filter = "Mods (*.zip, *.7z, *.rar)|*.zip;*.7z;*.rar" };
+            if (dialog.ShowDialog(this) == true) await InstallFile(dialog.FileName);
+        }
+
+        static string[] Dropped(DragEventArgs e) => (e.Data.GetData(DataFormats.FileDrop) as string[] ?? new string[0]).Where(Package.CanOpen).ToArray();
+
+        void Window_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = Dropped(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        async void Window_Drop(object sender, DragEventArgs e)
+        {
+            var files = Dropped(e);
+            Activate();
+            foreach (var file in files) await InstallFile(file);
+        }
+
+        async void NoticeButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (game == null) ChooseFolder();
+            else await InstallBepInEx();
+        }
+
+        async Task InstallBepInEx()
+        {
+            var file = Store.NewDownload("BepInEx.zip");
+            NoticeButton.IsEnabled = false;
+            loaderDownload = new CancellationTokenSource();
+            try
+            {
+                await Web.Download(Web.BepInEx, file, (done, size) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (loaderDownload != null) ShowProgress("Downloading BepInEx", done, size);
+                })), loaderDownload.Token);
+            }
+            catch (Exception problem)
+            {
+                Tell("BepInEx wasn't installed.");
+                File.Delete(file);
+                if (loaderDownload.IsCancellationRequested) return;
+                Store.Log("Downloading BepInEx: " + problem);
+                if (AskWindow.Ask(this, "BepInEx couldn't be downloaded",
+                        "Check your internet connection and try again. Or get the file named \"BepInEx-Unity.IL2CPP-win-x64\" from its page and drag it into this window.", "Open the page"))
+                    OpenOutside(Web.BepInExPage);
+                return;
+            }
+            finally
+            {
+                loaderDownload = null;
+                HideProgress();
+                NoticeButton.IsEnabled = true;
+            }
+            await InstallFile(file, null, true);
+        }
+
+        void Cancel_Click(object sender, RoutedEventArgs e)
+        {
+            loaderDownload?.Cancel();
+            foreach (var download in downloads.Values.ToList()) download.Cancel();
+        }
+
+        void Folder_Click(object sender, RoutedEventArgs e) => ChooseFolder();
+
+        async void ChooseFolder()
+        {
+            var dialog = new OpenFileDialog { Title = "Where is Peripeteia.exe?", Filter = "Peripeteia.exe|Peripeteia.exe", InitialDirectory = game?.Folder };
+            if (dialog.ShowDialog(this) != true) return;
+            game = new Game(Path.GetDirectoryName(dialog.FileName));
+            settings.GameFolder = game.Folder;
+            Store.Save(settings);
+            await Refresh();
+        }
+
+        void ManagerUpdate_Click(object sender, RoutedEventArgs e) => OpenOutside(list.ManagerPage);
+
+        /// <summary>Opens a web page in the player's own browser.</summary>
+        static void OpenOutside(string address)
+        {
+            if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+    }
+}

@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Microsoft.VisualBasic.FileIO;
+using Mono.Cecil;
+
+namespace PeripeteiaModManager
+{
+    /// <summary>What a mod's DLL says about itself in its [BepInPlugin] line.</summary>
+    sealed class Plugin
+    {
+        public string File, Guid, Name, Version;
+
+        static readonly ConcurrentDictionary<string, KeyValuePair<string, List<Plugin>>> known =
+            new ConcurrentDictionary<string, KeyValuePair<string, List<Plugin>>>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The plugins in a DLL, read without running it. Empty when it isn't a mod.</summary>
+        public static List<Plugin> Read(string file)
+        {
+            var info = new FileInfo(file);
+            var stamp = info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+            if (known.TryGetValue(file, out var old) && old.Key == stamp) return old.Value;
+
+            var plugins = new List<Plugin>();
+            try
+            {
+                using (var module = ModuleDefinition.ReadModule(file, new ReaderParameters { InMemory = true }))
+                    foreach (var type in module.Types)
+                        foreach (var attribute in type.CustomAttributes)
+                            if (attribute.AttributeType.FullName == "BepInEx.BepInPlugin" && attribute.ConstructorArguments.Count >= 3)
+                                plugins.Add(new Plugin
+                                {
+                                    File = file,
+                                    Guid = attribute.ConstructorArguments[0].Value as string ?? "",
+                                    Name = attribute.ConstructorArguments[1].Value as string ?? "",
+                                    Version = attribute.ConstructorArguments[2].Value as string ?? ""
+                                });
+            }
+            catch (BadImageFormatException) { }     // not .NET, so not a mod
+            catch (Exception e) { Store.Log($"Reading {file}: {e.GetType().Name}, {e.Message}"); }     // damaged or scrambled
+            known[file] = new KeyValuePair<string, List<Plugin>>(stamp, plugins);
+            return plugins;
+        }
+    }
+
+    /// <summary>One mod on the disk: a folder with a mod DLL in it, or a DLL lying loose in "plugins".</summary>
+    sealed class Mod
+    {
+        public string Path;
+        /// <summary>The same path, seen from "plugins" (or "plugins-off").</summary>
+        public string Relative;
+        public bool IsFolder, On;
+        public List<Plugin> Plugins;
+
+        /// <summary>The one that stands for the mod: named like its folder, else the newest.</summary>
+        public Plugin Main => Plugins
+            .OrderByDescending(p => Same(System.IO.Path.GetFileNameWithoutExtension(p.File), System.IO.Path.GetFileName(Path)))
+            .ThenByDescending(p => p.Version, Comparer<string>.Create(Versions.Compare)).First();
+
+        public bool Has(string guid) => Plugins.Any(p => Same(p.Guid, guid));
+        public bool IsCopyOf(Mod other) => Plugins.Any(p => other.Has(p.Guid));
+
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>All mods in the game folder, switched on or off.</summary>
+        public static List<Mod> In(Game game) => In(game.Plugins, true).Concat(In(game.Off, false)).ToList();
+
+        public static List<Mod> In(string root, bool on)
+        {
+            var found = new List<Mod>();
+            if (!Directory.Exists(root)) return found;
+            foreach (var file in Directory.GetFiles(root, "*.dll"))
+                Add(file, false, Plugin.Read(file));
+            foreach (var folder in Directory.GetDirectories(root)) Search(folder);
+            return found;
+
+            // The first folder on the way down with a mod DLL in it is the mod, everything below belongs to it.
+            void Search(string folder)
+            {
+                if (Directory.GetFiles(folder, "*.dll").Any(f => Plugin.Read(f).Count > 0))
+                    Add(folder, true, Directory.GetFiles(folder, "*.dll", System.IO.SearchOption.AllDirectories).SelectMany(Plugin.Read).ToList());
+                else
+                    foreach (var sub in Directory.GetDirectories(folder)) Search(sub);
+            }
+
+            void Add(string path, bool isFolder, List<Plugin> plugins)
+            {
+                if (plugins.Count > 0)
+                    found.Add(new Mod { Path = path, Relative = path.Substring(root.Length).TrimStart('\\'), IsFolder = isFolder, On = on, Plugins = plugins });
+            }
+        }
+
+        /// <summary>Switches the mod on or off by moving it between "plugins" and "plugins-off".</summary>
+        public void Switch(Game game, bool on)
+        {
+            if (on == On) return;
+            game.MustBeClosed();
+            if (on)
+            {
+                var other = In(game.Plugins, true).FirstOrDefault(IsCopyOf);
+                if (other != null)
+                    throw new UserError($"Another copy of {Main.Name} is already on ({other.Main.Version}, in plugins\\{other.Relative}). Switch that one off first.");
+            }
+            var target = System.IO.Path.Combine(on ? game.Plugins : game.Off, Relative);
+            if (File.Exists(target) || Directory.Exists(target))
+                throw new UserError($"There is already something called \"{Relative}\" in {(on ? "plugins" : "plugins-off")}. Rename or delete one of the two first.");
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target));
+            Directory.Move(Path, target);       // moves single files too
+            Store.Log($"Switched {(on ? "on" : "off")}: {Main.Name} {Main.Version} ({Relative})");
+            Path = target;
+            On = on;
+        }
+
+        public void Remove(Game game)
+        {
+            game.MustBeClosed();
+            Trash.Put(Path);
+            Store.Log($"Removed: {Main.Name} {Main.Version} ({Path})");
+        }
+    }
+
+    /// <summary>The Recycle Bin.</summary>
+    static class Trash
+    {
+        /// <summary>Replaced in the tests, so they don't fill the real one.</summary>
+        public static Action<string> Put = path =>
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new UserError($"{path} is a link to another place. Remove it by hand.");
+            if (Directory.Exists(path))
+                FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException);
+            else
+                FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException);
+        };
+    }
+}

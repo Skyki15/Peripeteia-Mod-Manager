@@ -1,0 +1,104 @@
+<Window x:Class="PeripeteiaModManager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:my="clr-namespace:PeripeteiaModManager"
+        Title="Peripeteia Mod Manager" Icon="icon.ico" Width="1120" Height="800" MinWidth="840" MinHeight="480"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI" FontSize="13">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- top -->
+        <Border Background="{StaticResource Bar}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+            <DockPanel Height="52" Margin="22,0,16,0" LastChildFill="False">
+                <TextBlock Text="PERIPETEIA MOD MANAGER" Foreground="{StaticResource Green}" FontFamily="Bahnschrift, Segoe UI" FontSize="18" VerticalAlignment="Center" Margin="0,0,22,0" />
+                <RadioButton x:Name="ModsTab" Style="{StaticResource Tab}" Content="Mods" IsChecked="True" Checked="ModsTab_Checked" />
+                <RadioButton x:Name="PageTab" Style="{StaticResource Tab}" Content="ModDB" Checked="PageTab_Checked" />
+                <Button DockPanel.Dock="Right" Content="Install a file..." Click="InstallFile_Click"
+                        ToolTip="Install a mod you already downloaded (.zip, .7z or .rar). You can also drag it into this window." />
+            </DockPanel>
+        </Border>
+
+        <!-- something is missing -->
+        <Border x:Name="Notice" Grid.Row="1" Background="#33260A" BorderBrush="#5E4713" BorderThickness="0,0,0,1" Padding="22,10,16,10" Visibility="Collapsed">
+            <DockPanel>
+                <Button x:Name="NoticeButton" DockPanel.Dock="Right" Style="{StaticResource Main}" Margin="16,0,0,0" Click="NoticeButton_Click" />
+                <TextBlock x:Name="NoticeText" Foreground="{StaticResource Amber}" FontSize="14" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <!-- the mods -->
+        <ScrollViewer x:Name="ModsView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <ItemsControl x:Name="Rows" Margin="22,4,14,20" Focusable="False">
+                <ItemsControl.Resources>
+                    <DataTemplate DataType="{x:Type my:Heading}">
+                        <TextBlock FontSize="15" Margin="0,18,0,8">
+                            <Run Text="{Binding Text, Mode=OneWay}" Foreground="{StaticResource Green}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource Dim}" />
+                        </TextBlock>
+                    </DataTemplate>
+                    <DataTemplate DataType="{x:Type my:ModRow}">
+                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,6" Padding="12,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Width="48" Height="48" Background="#12281A" CornerRadius="3" VerticalAlignment="Center" Opacity="{Binding Strength}">
+                                    <TextBlock Text="{Binding Letters}" Foreground="#5FBF78" FontFamily="Bahnschrift, Segoe UI" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+
+                                <StackPanel Grid.Column="1" Margin="14,0,20,0" VerticalAlignment="Center" Opacity="{Binding Strength}">
+                                    <TextBlock TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding Title, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" /><Run Text="   " /><Run Text="{Binding Details, Mode=OneWay}" Foreground="{StaticResource Dim}" />
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding About}" Visibility="{Binding AboutVisible}" Foreground="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVisible}" Foreground="{Binding StatusColor}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="ModDB page" Style="{StaticResource Quiet}" Visibility="{Binding PageVisible}" Click="Page_Click" AutomationProperties.Name="{Binding PageName}" />
+                                    <Button Content="{Binding GetText}" Style="{StaticResource Main}" MinWidth="76" Margin="6,0,0,0" Visibility="{Binding GetVisible}" Click="Get_Click" AutomationProperties.Name="{Binding GetName}" />
+                                    <Button Content="Remove" Style="{StaticResource Quiet}" Margin="6,0,0,0" Visibility="{Binding ModVisible}" Click="Remove_Click" AutomationProperties.Name="{Binding RemoveName}" />
+                                    <CheckBox Style="{StaticResource Switch}" Margin="10,0,0,0" IsChecked="{Binding IsOn, Mode=OneWay}" Visibility="{Binding ModVisible}" Checked="Switch_Changed" Unchecked="Switch_Changed" AutomationProperties.Name="{Binding SwitchName}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.Resources>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- ModDB -->
+        <DockPanel x:Name="PageView" Grid.Row="2" Visibility="Collapsed">
+            <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="14,6,16,6">
+                <DockPanel>
+                    <Button x:Name="BackButton" Content="&#x2190;" Style="{StaticResource Quiet}" FontSize="16" Padding="9,3" Click="Back_Click" ToolTip="Back" AutomationProperties.Name="Back" />
+                    <Button Content="&#x21BB;" Style="{StaticResource Quiet}" FontSize="16" Padding="9,3" Click="Reload_Click" ToolTip="Load the page again" AutomationProperties.Name="Reload" />
+                    <Button DockPanel.Dock="Right" Content="Open in my browser" Style="{StaticResource Quiet}" Click="Outside_Click" />
+                    <TextBlock x:Name="Hint" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0" />
+                </DockPanel>
+            </Border>
+            <Border x:Name="PageHost" />
+        </DockPanel>
+
+        <!-- bottom -->
+        <Border Grid.Row="3" Background="{StaticResource Bar}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+            <DockPanel MinHeight="40" Margin="22,0,8,0">
+                <Button x:Name="FolderButton" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="Folder_Click" ToolTip="Choose another game folder" AutomationProperties.Name="Game folder" />
+                <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Margin="12,0,0,0" Padding="12,3" Visibility="Collapsed" Click="Cancel_Click" />
+                <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="180" Height="8" Maximum="1" Visibility="Collapsed" Background="#14241A" BorderThickness="0" Foreground="{StaticResource Green}" />
+                <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,6,16,6">
+                    <Run x:Name="StatusText" />
+                    <Hyperlink x:Name="ManagerUpdate" Foreground="{StaticResource Amber}" Click="ManagerUpdate_Click" />
+                </TextBlock>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

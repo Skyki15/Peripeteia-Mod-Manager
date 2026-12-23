@@ -1,0 +1,116 @@
+{
+  "updated": "2026-12-23",
+  "gameUpdate": "Metanoia",
+  "managerVersion": "0.1.0",
+  "managerPage": "https://github.com/Skyki15/Peripeteia-Mod-Manager",
+  "mods": [
+    {
+      "name": "Dodge Addon",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.dodge",
+      "version": "1.1.0",
+      "worksWith": "Metanoia",
+      "about": "Side step, dive roll and a timed landing roll for Marie.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/dodge-addon"
+    },
+    {
+      "name": "Enhanced Combat AI",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.enhancedcombatai",
+      "version": "1.35.0",
+      "worksWith": "Metanoia",
+      "about": "Enemies take cover, lean, flank, throw grenades and fight as a squad, with more realistic stealth.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/enhanced-combat-ai"
+    },
+    {
+      "name": "Gunplay Overhaul",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.recoiloverhaul",
+      "version": "1.1.0",
+      "worksWith": "Metanoia",
+      "about": "Accurate aiming down sights, controllable recoil, leaning and hip-fire shake.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/gunplay-overhaul"
+    },
+    {
+      "name": "Marie's Wardrobe",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.characterskinchanger",
+      "version": "1.0.7",
+      "worksWith": "Metanoia",
+      "about": "Change Marie's outfit in the game and wear skins made by other players.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/maries-wardrobe"
+    },
+    {
+      "name": "Melee Overhaul",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.meleeoverhaul",
+      "version": "1.5.7",
+      "worksWith": "Metanoia",
+      "about": "Block and parry bullets, slash combos, a pistol in the off hand, and new weapons such as the Hook and the Katana.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/melee-overhaul"
+    },
+    {
+      "name": "No Magazines",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.nomags",
+      "version": "1.4.0",
+      "worksWith": "Metanoia",
+      "about": "Guns load loose rounds straight from your ammo boxes.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/no-magazines"
+    },
+    {
+      "name": "Performance Fixes",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.perffix",
+      "version": "1.2.0",
+      "worksWith": "Metanoia",
+      "about": "Takes work off the CPU, fixes the frame rate limit and adds options for slow graphics cards.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/performance-fixes"
+    },
+    {
+      "name": "Peripeteia Cheat Menu",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.cheatmenu",
+      "version": "1.8.2",
+      "worksWith": "Metanoia",
+      "about": "God mode, NoClip, ammo, items and NPCs in one window in the game. F8 opens it.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/peripeteia-cheat-menu"
+    },
+    {
+      "name": "Peripeteia Mod Configurator",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.modconfigurator",
+      "version": "1.1.0",
+      "worksWith": "Metanoia",
+      "about": "A settings menu in the game for all your mods.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/pmc-peripeteia-mod-configurator"
+    },
+    {
+      "name": "Sliding Addon",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.sliding",
+      "version": "1.1.1",
+      "worksWith": "Metanoia",
+      "about": "Sprint, then press crouch: Marie drops into a slide.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/sliding-addon"
+    },
+    {
+      "name": "Third Person Editor",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.thirdperson",
+      "version": "1.0.1",
+      "worksWith": "Metanoia",
+      "about": "Set up the third-person camera live in the game. Marie turns to face where you aim.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/third-person-editor"
+    },
+    {
+      "name": "Weapon HUD Editor",
+      "author": "SkyKi",
+      "guid": "community.peripeteia.weaponhudeditor",
+      "version": "1.2.2",
+      "worksWith": "Metanoia",
+      "about": "Place guns in Marie's hands and line up their sights, live in the game.",
+      "page": "https://www.moddb.com/games/peripeteia/addons/weapon-hud-editor"
+    }
+  ]
+}
