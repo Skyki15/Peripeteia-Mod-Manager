@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Mono.Cecil;
 
 namespace PeripeteiaModManager.Tests
@@ -362,7 +363,7 @@ namespace PeripeteiaModManager.Tests
             Same("You already have the skin Blue. Press L in the game for the skin menu.", Install(At("one.zip")));
             MakeSkin("more/Blue", "Blue");
             MakeSkin("more/Green", "Green");
-            Same("1 skin is installed, you already had the other 1. Press L in the game for the skin menu.", Install(Zip("more")));
+            Same("1 skin is installed. You already had the other 1. Press L in the game for the skin menu.", Install(Zip("more")));
 
             Skin.In(InGame("BepInEx/plugins/MariesWardrobe/Skins")).Single(s => s.Name == "Polish beret").Remove();
             Same("Black beret, Blue, Green", Skins());
@@ -400,7 +401,7 @@ namespace PeripeteiaModManager.Tests
         static void Test_Skins_and_where_the_wardrobe_is()
         {
             MakeSkin("new/Red", "Red");
-            Same("The skin Red is installed, but Marie's Wardrobe is missing.", Install(Zip("new")));
+            Same("The skin Red is installed. But Marie's Wardrobe is missing.", Install(Zip("new")));
             Same("Red", Skins());
             Plugin("mod/BepInEx/plugins/MariesWardrobe/MariesWardrobe.dll", Skin.Wardrobe, "1.0.7", "Marie's Wardrobe");
             MakeSkin("mod/BepInEx/plugins/MariesWardrobe/Skins/Example", "Example");
@@ -410,7 +411,7 @@ namespace PeripeteiaModManager.Tests
             Mod.In(game).Single().Switch(game, false);
             Same("Example, Red", Skins());
             MakeSkin("new2/Blue", "Blue");
-            Same("The skin Blue is installed, but Marie's Wardrobe is switched off.", Install(Zip("new2")));
+            Same("The skin Blue is installed. But Marie's Wardrobe is switched off.", Install(Zip("new2")));
             Same("", Files("BepInEx/plugins"));
             Mod.In(game).Single().Switch(game, true);
             Same("Blue, Example, Red", Skins());
@@ -776,12 +777,12 @@ namespace PeripeteiaModManager.Tests
             Same(@"Z:\mnt\My games", Linux.InWine("/mnt/My games"));
             Same(@"D:\Games", Linux.InWine(@"D:\Games"));
             Same(@"Z:\Games", Linux.Outside(@"Z:\Games"));       // on Windows it's a drive like any other
-            Same("Recycle Bin", Trash.Name);
+            Same("Recycle Bin", Texts.T("Recycle Bin"));
             OnLinux(() =>
             {
                 Same("/home/marie", Linux.Outside(Linux.Home));
                 Same(@"C:\windows", Linux.Outside(@"C:\windows"));
-                Same("trash", Trash.Name);
+                Same("trash", Texts.T("Recycle Bin"));
             });
         }
 
@@ -985,10 +986,7 @@ namespace PeripeteiaModManager.Tests
 
         static void Test_The_real_mod_list()
         {
-            var file = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-            while (file != null && !File.Exists(Path.Combine(file.FullName, "modlist.json"))) file = file.Parent;
-            Is(file != null, "modlist.json not found");
-            var text = File.ReadAllText(Path.Combine(file.FullName, "modlist.json"));
+            var text = File.ReadAllText(Path.Combine(Source(), "modlist.json"));
             var list = ModList.Parse(text);
             Same(text.Split(new[] { "\"guid\"" }, StringSplitOptions.None).Length - 1 + " mods", list.Mods.Count + " mods");
             Is(list.Mods.Select(m => m.Guid.ToLowerInvariant()).Distinct().Count() == list.Mods.Count, "a guid is in the list twice");
@@ -996,6 +994,66 @@ namespace PeripeteiaModManager.Tests
             foreach (var mod in list.Mods)
                 Is(!string.IsNullOrEmpty(mod.About) && !string.IsNullOrEmpty(mod.Author) && !string.IsNullOrEmpty(mod.WorksWith), $"{mod.Name} lacks something");
             Same("", string.Join(", ", list.Mods.Where(m => m.Picture == null).Select(m => m.Name + " has no picture")));
+        }
+
+        /// <summary>The folder with the manager's source code.</summary>
+        static string Source()
+        {
+            var folder = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+            while (folder != null && !File.Exists(Path.Combine(folder.FullName, "modlist.json"))) folder = folder.Parent;
+            Is(folder != null, "modlist.json not found");
+            return folder.FullName;
+        }
+
+        static void Test_Texts_are_translated()
+        {
+            // everything the manager can say: T("...") and new UserError("...") in the code, {my:T '...'} in the windows, and the bundled mod list
+            var said = new HashSet<string>(ModList.Parse(File.ReadAllText(Path.Combine(Source(), "modlist.json"))).Mods.Select(m => m.About));
+            foreach (var file in new[] { Source(), Path.Combine(Source(), "Core") }.SelectMany(f => Directory.GetFiles(f)))
+            {
+                var code = file.EndsWith(".cs") ? @"(?:\bT\(|UserError\((?:e, )?)""((?:[^""\\]|\\.)*)""" : file.EndsWith(".xaml") ? @"\{my:T '([^']*)'\}" : null;
+                if (code != null) said.UnionWith(Regex.Matches(File.ReadAllText(file), code).Cast<Match>().Select(m => m.Groups[1].Value.Replace("\\n", "\n").Replace("\\\"", "\"")));
+            }
+            Is(said.Count > 150, $"found only {said.Count} texts");
+
+            string Gaps(string text) => string.Join(" ", Regex.Matches(text, @"\{\d\}").Cast<Match>().Select(m => m.Value).OrderBy(g => g));
+            foreach (var language in Texts.Languages.Skip(1))
+            {
+                var has = language.Translations;
+                Same("", string.Join("\n", said.Where(s => !has.ContainsKey(s) || has[s] == "").Select(s => $"{language.Name} lacks: {s}")));
+                Same("", string.Join("\n", has.Keys.Where(s => !said.Contains(s)).Select(s => $"{language.Name}, never used: {s}")));
+                foreach (var pair in has) Same(Gaps(pair.Key), Gaps(pair.Value));
+                // a sentence that names a button has to call it what it says on it
+                Is(has.Values.Count(v => v.Contains(has["Start game"])) >= 2 && has.Values.Count(v => v.Contains(has["Install a file..."])) >= 2, $"{language.Name}: a button has another name in a text");
+                Is(File.Exists(Path.Combine(Source(), "Languages", language.Name + ".png")), $"{language.Name} has no flag");
+            }
+            Same("0", Texts.Languages[0].Translations.Count.ToString());
+        }
+
+        static void Test_Texts_in_another_language()
+        {
+            Same("English", Texts.Find(null).Name);
+            Same("English", Texts.Find("Klingon").Name);
+            Plugin("new/BepInEx/plugins/Slide/Slide.dll", "a", "1.1", "Slide {0}");     // a name with a gap in it must not be filled in
+            Zip("new");
+            Texts.Now = Texts.Find("German");
+            try
+            {
+                Same("Slide {0} 1.1 ist installiert.", Install(At("new.zip")));
+                Same("no such text", Texts.T("no such text"));
+                var error = new UserError("{0} is a link to another place. Remove it by hand.", "x");
+                Same("x is a link to another place. Remove it by hand.", error.Message);
+                Same("x ist eine Verknüpfung zu einem anderen Ort. Entferne sie von Hand.", error.Shown);
+                Is(File.ReadAllText(Store.LogFile).Contains("Installed: Slide {0} 1.1"), "the log should be in English");
+            }
+            finally { Texts.Now = Texts.Languages[0]; }
+            OnLinux(() => Same("x is in the trash.", Texts.T("{0} is in the Recycle Bin.", "x")));
+
+            Store.Save(new Settings { Language = "Polish", GameFolder = "x" });
+            Same("Polish", Store.LoadSettings().Language);
+            File.WriteAllText(Path.Combine(Store.Folder, "settings.json"), "{\"gameFolder\":\"x\"}");      // from an older version
+            Same("English", Texts.Find(Store.LoadSettings().Language).Name);
+            File.Delete(Path.Combine(Store.Folder, "settings.json"));
         }
 
         static T Also<T>(this T value, Action<T> action) { action(value); return value; }

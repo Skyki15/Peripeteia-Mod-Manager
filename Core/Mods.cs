@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Mono.Cecil;
+using static PeripeteiaModManager.Texts;
 
 namespace PeripeteiaModManager
 {
@@ -101,11 +102,11 @@ namespace PeripeteiaModManager
             {
                 var other = In(game.Plugins, true).FirstOrDefault(IsCopyOf);
                 if (other != null)
-                    throw new UserError($"Another copy of {Main.Name} is already on ({other.Main.Version}, in plugins\\{other.Relative}). Switch that one off first.");
+                    throw new UserError("Another copy of {0} is already on ({1}, in {2}). Switch that one off first.", Main.Name, other.Main.Version, "plugins\\" + other.Relative);
             }
             var target = System.IO.Path.Combine(on ? game.Plugins : game.Off, Relative);
             if (File.Exists(target) || Directory.Exists(target))
-                throw new UserError($"There is already something called \"{Relative}\" in {(on ? "plugins" : "plugins-off")}. Rename or delete one of the two first.");
+                throw new UserError("There is already something called \"{0}\" in {1}. Rename or delete one of the two first.", Relative, on ? "plugins" : "plugins-off");
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target));
             Directory.Move(Path, target);       // moves single files too
             Store.Log($"Switched {(on ? "on" : "off")}: {Main.Name} {Main.Version} ({Relative})");
@@ -121,20 +122,18 @@ namespace PeripeteiaModManager
         }
     }
 
-    /// <summary>The Recycle Bin. On Linux Wine puts things into the desktop's trash.</summary>
+    /// <summary>The Recycle Bin. On Linux Wine puts things into the desktop's trash, and the manager calls it that in English.</summary>
     static class Trash
     {
-        public static string Name => Linux.Here ? "trash" : "Recycle Bin";
-
         /// <summary>Replaced in the tests, so they don't fill the real one.</summary>
         public static Action<string> Put = path =>
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new UserError($"{Linux.Outside(path)} is a link to another place. Remove it by hand.");
+                throw new UserError("{0} is a link to another place. Remove it by hand.", Linux.Outside(path));
             var job = new Job { What = Delete, From = path + "\0", Flags = AllowUndo | NoQuestion | NoProgress | WarnIfGone };
             int error = SHFileOperationW(ref job);
             if (job.Stopped) throw new UserError("It was not removed.");
-            if (error != 0) throw new IOException($"It couldn't be put into the {Name} (error {error}).");
+            if (error != 0) throw new IOException(T("It couldn't be put into the Recycle Bin (error {0}).", error));
         };
 
         const uint Delete = 3;

@@ -51,7 +51,7 @@ namespace PeripeteiaModManager
             return path.Success ? path.Groups[1].Value : null;
         }
 
-        /// <summary>Opens a web page in the player's Linux browser. A steam:// address opens Steam, but only in a Wine without Proton.</summary>
+        /// <summary>Opens a web page in the player's Linux browser, or a folder in their file manager. A steam:// address opens Steam, but only in a Wine without Proton.</summary>
         public static void Open(string address) =>
             Process.Start(new ProcessStartInfo(Opener, $"\"{address}\"") { UseShellExecute = false })?.Dispose();
 

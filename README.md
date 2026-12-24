@@ -8,6 +8,7 @@ A program for Windows and Linux that installs and updates mods for Peripeteia. T
 - Shows the mods' icons from ModDB, animated ones too.
 - Installs skins for Marie's Wardrobe and lists them in their own section.
 - Installs BepInEx if it's missing, and starts the game.
+- Speaks English, German, French, Spanish, Italian, Brazilian Portuguese, Polish, Russian, Ukrainian, Japanese, Korean and Simplified Chinese. The flag at the top right changes the language.
 - Nobody depends on it: mods installed by hand work the same and show up in the manager too.
 
 ## Install
@@ -38,6 +39,12 @@ Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It
 **When the game gets a new update**, put its name into `gameUpdate`. Every mod with another `worksWith` then shows "Not tested with the ... update of the game yet", until its `worksWith` is changed too.
 
 `managerVersion` and `managerPage` tell players about a new version of the manager itself.
+
+## Translations
+
+The texts are in [Languages](Languages), one file for each language with lines like `English = translation`. No native speakers have checked them yet, so corrections are welcome: change the file and open a pull request, or open an issue.
+
+For a new language, add its text file and flag there and a line in [Core/Texts.cs](Core/Texts.cs). The tests say which texts are missing. The `about` sentences of the mod list can be translated too. New ones stay English until the next version of the manager.
 
 ## Why you click the download button yourself
 

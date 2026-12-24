@@ -117,8 +117,7 @@ namespace PeripeteiaModManager
             {
                 if (Linux.TellSteam(Starter)) return;
                 Linux.Open(Starter);
-                throw new UserError("The manager found no open Steam. If Steam doesn't open by itself now, open it and click \"Start game\" again."
-                                  + "\n\nYou can also start the game in Steam itself. Your mods work there just the same.");
+                throw new UserError("The manager found no open Steam. If Steam doesn't open by itself now, open it and click \"Start game\" again.\n\nYou can also start the game in Steam itself. Your mods work there just the same.");
             }
             if (Linux.Here) Linux.LetBepInExStart();
             Process.Start(new ProcessStartInfo(Starter) { UseShellExecute = true, WorkingDirectory = Folder })?.Dispose();

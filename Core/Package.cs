@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using static PeripeteiaModManager.Texts;
 
 namespace PeripeteiaModManager
 {
@@ -38,8 +39,8 @@ namespace PeripeteiaModManager
         /// <summary>What is in the file, for the player.</summary>
         public string Contents => string.Join(", ", (HasLoader ? new[] { "BepInEx" } : new string[0])
             .Concat(Mods.Select(m => $"{m.Main.Name} {m.Main.Version}"))
-            .Concat(Skins.Count > 3 ? new[] { $"{Skins.Count} skins" } : Skins.Select(s => "the skin " + s.Name))
-            .Concat(AddsTo.Select(a => "files for " + a)));
+            .Concat(Skins.Count > 3 ? new[] { T("{0} skins", Skins.Count) } : Skins.Select(s => T("the skin {0}", s.Name)))
+            .Concat(AddsTo.Select(a => T("files for {0}", a))));
 
         public static bool IsArchive(string file) => new[] { ".zip", ".7z", ".rar" }.Any(e => Ends(file, e));
 
@@ -129,11 +130,11 @@ namespace PeripeteiaModManager
             }
             catch (InvalidDataException e)
             {
-                throw new UserError("This .zip is damaged or has a password. Try downloading it again.", e);
+                throw new UserError(e, "This .zip is damaged or has a password. Try downloading it again.");
             }
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException)
             {
-                throw new UserError("This .zip has file names in it that Windows can't use.", e);
+                throw new UserError(e, "This .zip has file names in it that Windows can't use.");
             }
         }
 
@@ -141,7 +142,7 @@ namespace PeripeteiaModManager
         void UnpackWithWindows(string file)
         {
             if (Linux.Here)
-                throw new UserError($"The manager can't open {Path.GetExtension(file)} files on Linux. Unpack it first, then drag the unpacked folder into this window.");
+                throw new UserError("The manager can't open {0} files on Linux. Unpack it first, then drag the unpacked folder into this window.", Path.GetExtension(file));
             var tar = Path.Combine(Environment.SystemDirectory, "tar.exe");
             if (File.Exists(tar))
                 using (var process = Process.Start(new ProcessStartInfo(tar, $"-xf \"{file}\" -C \"{Raw}\"")
@@ -152,7 +153,7 @@ namespace PeripeteiaModManager
                     if (process.ExitCode == 0) return;
                     Store.Log($"tar.exe on {file}: {errors.Trim()}");
                 }
-            throw new UserError($"Windows can't open this {Path.GetExtension(file)} file. Unpack it with 7-Zip or WinRAR, then drag the unpacked folder into this window.");
+            throw new UserError("Windows can't open this {0} file. Unpack it with 7-Zip or WinRAR, then drag the unpacked folder into this window.", Path.GetExtension(file));
         }
 
         // ---------------------------------------------------------------- sorting
@@ -172,8 +173,8 @@ namespace PeripeteiaModManager
                 roots = Roots(files, "plugins");
             }
             if (roots.Count > 1)
-                throw new UserError("There are several versions of the mod in this file: " + string.Join(", ", roots.Select(r => r == "" ? "(top)" : r.TrimEnd('/')))
-                                    + ". Unpack it and drag the folder you want into this window.");
+                throw new UserError("There are several versions of the mod in this file: {0}. Unpack it and drag the folder you want into this window.",
+                                    string.Join(", ", roots.Select(r => r == "" ? T("(top)") : r.TrimEnd('/'))));
 
             if (roots.Count == 1) SortByFolder(files, roots[0]);
             else SortByDll(files);
@@ -248,11 +249,11 @@ namespace PeripeteiaModManager
                 else if (Under(to, "BepInEx/") || Under(to, "dotnet/") || anyLoader && !to.Contains("/"))
                 {
                     if (!anyLoader)
-                        throw new UserError($"This mod also has files for {Path.GetDirectoryName(to)}, which the manager couldn't switch off or remove again. Install it by hand, as its page says.");
+                        throw new UserError("This mod also has files for {0}, which the manager couldn't switch off or remove again. Install it by hand, as its page says.", Path.GetDirectoryName(to));
                     if (HasLoader) Move(pair.Key, LoaderTree, to);
                 }
                 else if (Under(to, "Peripeteia_Data/") || !to.Contains("/") && Risky.Contains(extension))
-                    throw new UserError($"This file wants to change the game itself ({to}). The manager only installs BepInEx mods. Install it by hand, as its page says.");
+                    throw new UserError("This file wants to change the game itself ({0}). The manager only installs BepInEx mods. Install it by hand, as its page says.", to);
                 else if (!to.Contains("/") && Texts.Contains(extension))
                     texts.Add(Path.Combine(Raw, pair.Key));
             }
@@ -306,7 +307,7 @@ namespace PeripeteiaModManager
             if (HasLoader || Directory.Exists(ModTree)) game.MustBeClosed();
             var state = game.CheckLoader();
             var present = Mod.In(game);
-            var done = new List<string>();
+            List<string> done = new List<string>(), log = new List<string>();       // for the player, and in English
 
             using (var swap = new FileSwap(Path.Combine(game.BepInEx, "mod-manager-undo")))
             {
@@ -315,8 +316,10 @@ namespace PeripeteiaModManager
                     if (state == Loader.Wrong) swap.TakeAway(Path.Combine(game.BepInEx, "core"));
                     foreach (var file in FilesIn(LoaderTree)) swap.Put(file, Path.Combine(game.Folder, file.Substring(LoaderTree.Length + 1)));
                     Directory.CreateDirectory(game.Plugins);
-                    done.Add("BepInEx is installed. " + (game.IsInLinuxSteam ? "On Linux it needs one more step, see the top of this window."
-                        : "Start the game once: the first start takes a few minutes and needs the internet."));
+                    done.Add(T("BepInEx is installed."));
+                    done.Add(game.IsInLinuxSteam ? T("On Linux it needs one more step, see the top of this window.")
+                        : T("Start the game once: the first start takes a few minutes and needs the internet."));
+                    log.Add("BepInEx");
                 }
 
                 var plugins = Path.Combine(ModTree, "BepInEx", "plugins");
@@ -345,9 +348,11 @@ namespace PeripeteiaModManager
                         foreach (var dll in old.Plugins.Where(p => mod.Has(p.Guid)).Select(p => p.File).Distinct().Where(f => !written.Contains(f)))
                             swap.TakeAway(dll);
 
-                    string version = mod.Main.Version, before = old?.Plugins.First(p => mod.Has(p.Guid)).Version;
-                    done.Add($"{mod.Main.Name} {version} is installed" + (before != null && before != version ? $" (it was {before})" : "")
-                             + (old != null && !old.On ? ", still switched off." : "."));
+                    string name = mod.Main.Name, version = mod.Main.Version, before = old?.Plugins.First(p => mod.Has(p.Guid)).Version;
+                    bool other = before != null && before != version, off = old != null && !old.On;
+                    done.Add(other ? off ? T("{0} {1} is installed (it was {2}), still switched off.", name, version, before) : T("{0} {1} is installed (it was {2}).", name, version, before)
+                        : off ? T("{0} {1} is installed, still switched off.", name, version) : T("{0} {1} is installed.", name, version));
+                    log.Add($"{name} {version}" + (other ? $" (it was {before})" : ""));
                 }
 
                 // files for other mods, for example skins
@@ -358,7 +363,8 @@ namespace PeripeteiaModManager
                     bool off = !Directory.Exists(Path.Combine(game.Plugins, folder)) && Directory.Exists(Path.Combine(game.Off, folder));
                     swap.Put(file, Path.Combine(off ? game.Off : game.Plugins, relative));
                 }
-                if (AddsTo.Count > 0) done.Add($"New files for {string.Join(", ", AddsTo)} are installed.");
+                if (AddsTo.Count > 0) done.Add(T("New files for {0} are installed.", string.Join(", ", AddsTo)));
+                log.AddRange(AddsTo.Select(a => "files for " + a).Concat(Skins.Select(s => "the skin " + s.Name)));
 
                 // the player's own settings always win
                 foreach (var file in FilesIn(Path.Combine(ModTree, "BepInEx", "config")))
@@ -366,16 +372,15 @@ namespace PeripeteiaModManager
                     var target = Path.Combine(game.Folder, file.Substring(ModTree.Length + 1));
                     if (!File.Exists(target)) swap.Put(file, target);
                 }
-                if (Skins.Count > 0) done.Add(InstallSkins(game, swap));
+                if (Skins.Count > 0) done.AddRange(InstallSkins(game, swap));
                 swap.Keep();
             }
-            var report = string.Join(" ", done);
-            Store.Log(report);
-            return report;
+            Store.Log("Installed: " + string.Join(", ", log));
+            return string.Join(" ", done);
         }
 
         /// <summary>Works without Marie's Wardrobe too: the skins wait for it in the folder it will use.</summary>
-        string InstallSkins(Game game, FileSwap swap)
+        IEnumerable<string> InstallSkins(Game game, FileSwap swap)
         {
             var mods = Mod.In(game);        // Marie's Wardrobe may have come in the same file
             var home = Skin.Home(game, mods);
@@ -396,10 +401,14 @@ namespace PeripeteiaModManager
             }
             int added = Skins.Count - had;
             var wardrobe = Skin.WardrobeIn(mods);
-            return (added == 0 ? had == 1 ? $"You already have the skin {Skins[0].Name}" : $"You already have these {had} skins"
-                       : had == 0 && added == 1 ? $"The skin {Skins[0].Name} is installed"
-                       : (added == 1 ? "1 skin is installed" : $"{added} skins are installed") + (had > 0 ? $", you already had the other {had}" : ""))
-                   + (wardrobe == null ? ", but Marie's Wardrobe is missing." : !wardrobe.On ? ", but Marie's Wardrobe is switched off." : ". Press L in the game for the skin menu.");
+            return new[]
+            {
+                added == 0 ? had == 1 ? T("You already have the skin {0}.", Skins[0].Name) : T("You already have these {0} skins.", had)
+                    : had == 0 && added == 1 ? T("The skin {0} is installed.", Skins[0].Name)
+                    : added == 1 ? T("1 skin is installed.") : T("{0} skins are installed.", added),
+                added > 0 && had > 0 ? T("You already had the other {0}.", had) : null,
+                wardrobe == null ? T("But Marie's Wardrobe is missing.") : !wardrobe.On ? T("But Marie's Wardrobe is switched off.") : T("Press L in the game for the skin menu.")
+            }.Where(s => s != null);
         }
 
         /// <summary>The skin's folder in the game: its own, or the next free one when another skin has a folder of that name.</summary>

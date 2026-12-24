@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="..\Core\*.cs" LinkBase="Core" />
+    <EmbeddedResource Include="..\Languages\*.txt" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />

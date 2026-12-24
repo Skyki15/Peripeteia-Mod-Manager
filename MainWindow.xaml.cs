@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -11,8 +10,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using static PeripeteiaModManager.Texts;
 
 namespace PeripeteiaModManager
 {
@@ -24,6 +25,7 @@ namespace PeripeteiaModManager
         Game game;
         ModList list = ModList.Local();
         string shown;                                              // what the list shows now
+        bool online;                                               // the list is fresh from the internet
         int scans;
         CancellationTokenSource loaderDownload;
         bool toldAboutWardrobe;                                    // once is enough
@@ -37,8 +39,10 @@ namespace PeripeteiaModManager
         /// <param name="folder">The game folder to use instead of the one that is found.</param>
         public MainWindow(string folder)
         {
+            App.Use(Find(settings.Language));
             InitializeComponent();
             App.DarkTitle(this);
+            ShowLanguage();
             Width = Math.Min(Width, SystemParameters.WorkArea.Width);       // small laptop screens
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
             game = folder == null ? Game.Find(settings.GameFolder) : Game.IsGame(folder) ? new Game(folder) : null;
@@ -56,21 +60,80 @@ namespace PeripeteiaModManager
         {
             await Refresh();
             var newest = Feed.Download();
-            var online = await ModList.Download();
-            if (online != null) list = online;
-            Tell((online == null ? "The online mod list can't be reached. This one is from " : "Mod list from ") + list.Updated + ".");
-            if (Versions.Compare(Web.ManagerVersion, list.ManagerVersion) < 0 && list.ManagerPage != null)
-                ManagerUpdate.Inlines.Add($"Version {list.ManagerVersion} of this manager is out");
+            var download = await ModList.Download();
+            online = download != null;
+            if (online) list = download;
+            TellAboutList();
             await Refresh();
             feed = await newest ?? feed;
             ShowPictures();
+        }
+
+        void TellAboutList()
+        {
+            Tell(online ? T("Mod list from {0}.", list.Updated) : T("The online mod list can't be reached. This one is from {0}.", list.Updated));
+            ManagerUpdate.Inlines.Clear();
+            if (Versions.Compare(Web.ManagerVersion, list.ManagerVersion) < 0 && list.ManagerPage != null)
+                ManagerUpdate.Inlines.Add(T("Version {0} of this manager is out", list.ManagerVersion));
         }
 
         void Window_Closing(object sender, CancelEventArgs e)
         {
             if (work.CurrentCount > 0) return;
             e.Cancel = true;
-            Tell("Files are being copied. Close the manager when that is done.");
+            Tell(T("Files are being copied. Close the manager when that is done."));
+        }
+
+        // ---------------------------------------------------------------- the language
+
+        void ShowLanguage()
+        {
+            var row = new LanguageRow(Now);
+            LanguageFlag.Source = row.Flag;
+            LanguageName.Text = Now.OwnName;
+        }
+
+        void Language_Click(object sender, RoutedEventArgs e)
+        {
+            LanguageRows.ItemsSource = Languages.Select(l => new LanguageRow(l)).ToList();
+            LanguageList.IsOpen = true;
+        }
+
+        void LanguageList_Opened(object sender, EventArgs e)
+        {
+            // the click that closes the list would open it again
+            LanguageButton.IsHitTestVisible = false;
+            LanguageList.HorizontalOffset = LanguageButton.ActualWidth - ((FrameworkElement)LanguageList.Child).ActualWidth;
+            LanguageRows.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+
+        void LanguageList_Closed(object sender, EventArgs e) =>
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => LanguageButton.IsHitTestVisible = true));
+
+        void LanguageList_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape) return;
+            LanguageList.IsOpen = false;
+            LanguageButton.Focus();
+        }
+
+        async void LanguageRow_Click(object sender, RoutedEventArgs e)
+        {
+            var language = ((LanguageRow)((FrameworkElement)sender).DataContext).Language;
+            LanguageList.IsOpen = false;
+            LanguageButton.Focus();
+            if (language == Now) return;
+            App.Use(language);
+            settings.Language = language.Name;
+            Store.Save(settings);
+
+            // the texts in MainWindow.xaml change by themselves, these don't
+            ShowLanguage();
+            ShowHint();
+            if (OutsideTitle.Text != "") ShowOutside();
+            if (StatusText.Text != "" && work.CurrentCount > 0 && Progress.Visibility != Visibility.Visible) TellAboutList();
+            shown = null;
+            await Refresh();
         }
 
         // ---------------------------------------------------------------- showing
@@ -92,11 +155,12 @@ namespace PeripeteiaModManager
             catch (Exception e)
             {
                 Store.Log("Reading the mods: " + e);
-                Tell("The mods in the game folder can't be read: " + e.Message);
+                Tell(T("The mods in the game folder can't be read: {0}", e.Message));
             }
             if (scan != scans) return;      // a newer look at the folder is on its way
 
-            FolderButton.Content = game == null ? "Choose the game folder" : Linux.Outside(game.Folder);
+            FolderButton.Content = game == null ? T("Choose the game folder") : Linux.Outside(game.Folder);
+            OpenFolderButton.Visibility = game == null ? Visibility.Collapsed : Visibility.Visible;
             ShowNotice();
 
             var now = list.GetHashCode() + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
@@ -123,8 +187,8 @@ namespace PeripeteiaModManager
                     var wardrobe = Skin.WardrobeIn(installed);
                     lines.Add(new Heading
                     {
-                        Text = "Skins for Marie's Wardrobe", Count = skins.Count,
-                        Note = wardrobe == null ? "They need that mod, and it isn't installed." : wardrobe.On ? null : "That mod is switched off."
+                        Text = T("Skins for Marie's Wardrobe"), Count = skins.Count,
+                        Note = wardrobe == null ? T("They need that mod, and it isn't installed.") : wardrobe.On ? null : T("That mod is switched off.")
                     });
                     lines.AddRange(skins.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).Select(s => new SkinRow { Skin = s, Works = wardrobe != null && wardrobe.On }));
                 }
@@ -181,27 +245,26 @@ namespace PeripeteiaModManager
             string text = null, button = null;
             if (game == null)
             {
-                text = "Peripeteia wasn't found on this PC. Show the manager where it is.";
-                button = "Choose the game folder";
+                text = T("Peripeteia wasn't found on this PC. Show the manager where it is.");
+                button = T("Choose the game folder");
             }
             else
                 switch (game.CheckLoader())
                 {
                     case Loader.Missing:
-                        text = "BepInEx is missing. Mods need it to run.";
-                        button = "Install BepInEx";
+                        text = T("BepInEx is missing. Mods need it to run.");
+                        button = T("Install BepInEx");
                         break;
                     case Loader.Wrong:
-                        text = "This BepInEx is not the one for Peripeteia, so no mod will load.";
-                        button = "Install the right one";
+                        text = T("This BepInEx is not the one for Peripeteia, so no mod will load.");
+                        button = T("Install the right one");
                         break;
                     case Loader.NeverStarted when game.IsInLinuxSteam:
-                        text = "On Linux, mods need a launch option. In Steam, right-click Peripeteia, open its properties and paste this into the launch options:\n"
-                             + Linux.LaunchOptions + "\nThen start the game once. The first start takes a few minutes and needs the internet.";
-                        button = "Copy the launch option";
+                        text = T("On Linux, mods need a launch option. In Steam, right-click Peripeteia, open its properties and paste this into the launch options:\n{0}\nThen start the game once. The first start takes a few minutes and needs the internet.", Linux.LaunchOptions);
+                        button = T("Copy the launch option");
                         break;
                     case Loader.NeverStarted:
-                        text = "Start the game once so that BepInEx can set itself up. The first start takes a few minutes and needs the internet.";
+                        text = T("Start the game once so that BepInEx can set itself up. The first start takes a few minutes and needs the internet.");
                         break;
                 }
             Notice.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
@@ -212,10 +275,10 @@ namespace PeripeteiaModManager
 
         void Tell(string text) => StatusText.Text = text;
 
-        void ShowProgress(string text, long done, long size)
+        void ShowProgress(string name, long done, long size)
         {
-            string Megabytes(long bytes) => (bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
-            Tell(size > 0 ? $"{text}, {Megabytes(done)} of {Megabytes(size)} MB" : $"{text}, {Megabytes(done)} MB");
+            string Megabytes(long bytes) => (bytes / 1048576.0).ToString("0.0", Now.Culture);
+            Tell(size > 0 ? T("Downloading {0}, {1} of {2} MB", name, Megabytes(done), Megabytes(size)) : T("Downloading {0}, {1} MB", name, Megabytes(done)));
             Progress.IsIndeterminate = size <= 0;
             Progress.Value = size > 0 ? (double)done / size : 0;
             Progress.Visibility = CancelButton.Visibility = Visibility.Visible;
@@ -238,20 +301,20 @@ namespace PeripeteiaModManager
         async Task InstallFile(string file, ListedMod wanted = null, bool mine = false, bool arrived = false)
         {
             await Task.Yield();     // lets the browser or Explorer go on before a question opens
-            if (!HaveGame()) { Tell("Nothing was installed."); return; }
+            if (!HaveGame()) { Tell(T("Nothing was installed.")); return; }
             var target = game;
             bool skinsWait = false;
             await work.WaitAsync();
             try
             {
-                Tell($"Installing {Path.GetFileName(file)}...");
+                Tell(T("Installing {0}...", Path.GetFileName(file)));
                 using (var package = await Task.Run(() => Package.Open(file)))
                 {
                     var doubts = Doubts(package, await Task.Run(() => Mod.In(target)), wanted, file);
                     if (arrived && !package.Mods.Any(m => m.Has(wanted?.Guid)))
-                        doubts.Insert(0, $"{Path.GetFileName(file)} is new in your downloads folder. In it: {package.Contents}.");
-                    if (doubts.Count > 0 && !AskWindow.Ask(this, "Install this file?", string.Join("\n\n", doubts), "Install"))
-                        Tell("Nothing was installed.");
+                        doubts.Insert(0, T("{0} is new in your downloads folder. In it: {1}.", Path.GetFileName(file), package.Contents));
+                    if (doubts.Count > 0 && !AskWindow.Ask(this, T("Install this file?"), string.Join("\n\n", doubts), T("Install")))
+                        Tell(T("Nothing was installed."));
                     else
                     {
                         Tell(await Task.Run(() => package.Install(target)));
@@ -263,10 +326,10 @@ namespace PeripeteiaModManager
             }
             catch (Exception e)
             {
-                Tell("Nothing was installed.");
+                Tell(T("Nothing was installed."));
                 Store.Log($"Installing {file}: {e}");
-                if (!mine) AskWindow.Say(this, "Not installed", Explain(e));
-                else if (AskWindow.Ask(this, "Not installed", Explain(e), "Show the downloaded file", "Close"))
+                if (!mine) AskWindow.Say(this, T("Not installed"), Explain(e));
+                else if (AskWindow.Ask(this, T("Not installed"), Explain(e), T("Show the downloaded file"), T("Close")))
                     Process.Start("explorer.exe", $"/select,\"{file}\"");
             }
             finally { work.Release(); }
@@ -275,7 +338,7 @@ namespace PeripeteiaModManager
             var wardrobe = list.Mods.FirstOrDefault(m => m.Guid == Skin.Wardrobe);
             if (!skinsWait || wardrobe == null || toldAboutWardrobe) return;
             toldAboutWardrobe = true;
-            if (AskWindow.Ask(this, "The skins need a mod", "The skins are installed, but only the mod Marie's Wardrobe can show them, and you don't have it yet.", "Get it on ModDB", "Not now"))
+            if (AskWindow.Ask(this, T("The skins need a mod"), T("The skins are installed, but only the mod Marie's Wardrobe can show them, and you don't have it yet."), T("Get it on ModDB"), T("Not now")))
                 await OpenPage(wardrobe.Page, wardrobe);
         }
 
@@ -287,15 +350,15 @@ namespace PeripeteiaModManager
             {
                 var have = present.Where(mod.IsCopyOf).OrderByDescending(m => m.On).FirstOrDefault();
                 if (have != null && Versions.Compare(mod.Main.Version, have.Main.Version) < 0)
-                    doubts.Add($"{mod.Main.Name} {mod.Main.Version} is older than the {have.Main.Version} you have.");
+                    doubts.Add(T("{0} {1} is older than the {2} you have.", mod.Main.Name, mod.Main.Version, have.Main.Version));
             }
             var unknown = package.Mods.Where(m => list.Find(m) == null).Select(m => m.Main.Name).ToList();
             if (unknown.Count > 0)
-                doubts.Add($"Not in the mod list: {string.Join(", ", unknown)}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from.");
+                doubts.Add(T("Not in the mod list: {0}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from.", string.Join(", ", unknown)));
             if (package.Mods.Count == 0 && package.AddsTo.Count > 0)
-                doubts.Add($"There is no mod in this file, only files for {string.Join(", ", package.AddsTo)}.");
+                doubts.Add(T("There is no mod in this file, only files for {0}.", string.Join(", ", package.AddsTo)));
             if (!string.IsNullOrEmpty(wanted?.Md5) && package.Mods.Any(m => m.Has(wanted.Guid) && Versions.Compare(m.Main.Version, wanted.Version) == 0) && !wanted.Md5.Trim().Equals(Md5(file), StringComparison.OrdinalIgnoreCase))
-                doubts.Add($"This is not the {wanted.Name} {wanted.Version} that was checked for the mod list. Its file was changed.");
+                doubts.Add(T("This is not the {0} {1} that was checked for the mod list. Its file was changed.", wanted.Name, wanted.Version));
             return doubts;
         }
 
@@ -313,15 +376,15 @@ namespace PeripeteiaModManager
             catch (Exception e)
             {
                 Store.Log(e.ToString());
-                AskWindow.Say(this, "That didn't work", Explain(e));
+                AskWindow.Say(this, T("That didn't work"), Explain(e));
             }
             finally { work.Release(); }
             shown = null;       // a switch that failed has to go back
             await Refresh();
         }
 
-        static string Explain(Exception e) => e is UserError ? e.Message
-            : $"{e.Message}\n\nNothing was changed. If the game or another program is using these files, close it and try again.";
+        static string Explain(Exception e) => e is UserError error ? error.Shown
+            : T("{0}\n\nNothing was changed. If the game or another program is using these files, close it and try again.", e.Message);
 
         // ---------------------------------------------------------------- buttons
 
@@ -339,24 +402,24 @@ namespace PeripeteiaModManager
             var row = RowOf(sender);
             bool on = ((CheckBox)sender).IsChecked == true;
             if (on == row.IsOn) return;     // the list is only being drawn
-            await Change(() => { row.Mod.Switch(game, on); return $"{row.Title} is {(on ? "on" : "off")} the next time you start the game."; });
+            await Change(() => { row.Mod.Switch(game, on); return on ? T("{0} is on the next time you start the game.", row.Title) : T("{0} is off the next time you start the game.", row.Title); });
         }
 
         async void Remove_Click(object sender, RoutedEventArgs e)
         {
             var row = RowOf(sender);
             int skins = Rows.Items.OfType<SkinRow>().Count(s => s.Skin.Folder.StartsWith(row.Mod.Path + "\\", StringComparison.OrdinalIgnoreCase));
-            if (AskWindow.Ask(this, "Remove this mod?", $"{row.Title} goes to the {Trash.Name}, with everything in its folder:\n{Linux.Outside(row.Mod.Path)}"
-                    + (skins == 0 ? "" : skins == 1 ? "\n\nYour skin is in that folder too." : $"\n\nYour {skins} skins are in that folder too.")
-                    + "\n\nIts settings stay, in case you install it again.", "Remove"))
-                await Change(() => { row.Mod.Remove(game); return $"{row.Title} is in the {Trash.Name}."; });
+            if (AskWindow.Ask(this, T("Remove this mod?"), T("{0} goes to the Recycle Bin, with everything in its folder:\n{1}", row.Title, Linux.Outside(row.Mod.Path))
+                    + (skins == 0 ? "" : "\n\n" + (skins == 1 ? T("Your skin is in that folder too.") : T("Your {0} skins are in that folder too.", skins)))
+                    + "\n\n" + T("Its settings stay, in case you install it again."), T("Remove")))
+                await Change(() => { row.Mod.Remove(game); return T("{0} is in the Recycle Bin.", row.Title); });
         }
 
         async void RemoveSkin_Click(object sender, RoutedEventArgs e)
         {
             var skin = ((SkinRow)((FrameworkElement)sender).DataContext).Skin;
-            if (AskWindow.Ask(this, "Remove this skin?", $"{skin.Name} goes to the {Trash.Name}:\n{Linux.Outside(skin.Folder)}", "Remove"))
-                await Change(() => { skin.Remove(); return $"{skin.Name} is in the {Trash.Name}."; });
+            if (AskWindow.Ask(this, T("Remove this skin?"), T("{0} goes to the Recycle Bin:\n{1}", skin.Name, Linux.Outside(skin.Folder)), T("Remove")))
+                await Change(() => { skin.Remove(); return T("{0} is in the Recycle Bin.", skin.Name); });
         }
 
         async void Start_Click(object sender, RoutedEventArgs e)
@@ -366,19 +429,19 @@ namespace PeripeteiaModManager
             try
             {
                 game.Start();
-                Tell(game.IsInLinuxSteam ? "Steam starts Peripeteia." : "Peripeteia is starting.");
+                Tell(game.IsInLinuxSteam ? T("Steam starts Peripeteia.") : T("Peripeteia is starting."));
             }
             catch (Exception problem)
             {
                 Store.Log("Starting the game: " + problem);
-                AskWindow.Say(this, "The game didn't start", problem.Message);
+                AskWindow.Say(this, T("The game didn't start"), (problem as UserError)?.Shown ?? problem.Message);
             }
             finally { work.Release(); }
         }
 
         async void InstallFile_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new OpenFileDialog { Title = "Install a mod or skin you downloaded", Filter = "Mods (*.zip, *.7z, *.rar)|*.zip;*.7z;*.rar" };
+            var dialog = new OpenFileDialog { Title = T("Install a mod or skin you downloaded"), Filter = T("Mods") + " (*.zip, *.7z, *.rar)|*.zip;*.7z;*.rar" };
             if (Linux.Here) dialog.InitialDirectory = Linux.Downloads();    // Wine would start in its own folders
             if (dialog.ShowDialog(this) == true) await InstallFile(dialog.FileName);
         }
@@ -410,12 +473,12 @@ namespace PeripeteiaModManager
             try
             {
                 Clipboard.SetText(Linux.LaunchOptions);
-                Tell("Copied. Paste it into Peripeteia's launch options in Steam.");
+                Tell(T("Copied. Paste it into Peripeteia's launch options in Steam."));
             }
             catch (ExternalException problem)       // another program doesn't let go of the clipboard
             {
                 Store.Log("Copying: " + problem.Message);
-                Tell("It couldn't be copied. Try it again, or type it as it stands at the top.");
+                Tell(T("It couldn't be copied. Try it again, or type it as it stands at the top."));
             }
         }
 
@@ -428,17 +491,17 @@ namespace PeripeteiaModManager
             {
                 await Web.Download(Web.BepInEx, file, (done, size) => Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (loaderDownload != null) ShowProgress("Downloading BepInEx", done, size);
+                    if (loaderDownload != null) ShowProgress("BepInEx", done, size);
                 })), loaderDownload.Token);
             }
             catch (Exception problem)
             {
-                Tell("BepInEx wasn't installed.");
+                Tell(T("BepInEx wasn't installed."));
                 File.Delete(file);
                 if (loaderDownload.IsCancellationRequested) return;
                 Store.Log("Downloading BepInEx: " + problem);
-                if (AskWindow.Ask(this, "BepInEx couldn't be downloaded",
-                        "Check your internet connection and try again. Or get the file named \"BepInEx-Unity.IL2CPP-win-x64\" from its page and drag it into this window.", "Open the page"))
+                if (AskWindow.Ask(this, T("BepInEx couldn't be downloaded"),
+                        T("Check your internet connection and try again. Or get the file named \"BepInEx-Unity.IL2CPP-win-x64\" from its page and drag it into this window."), T("Open the page")))
                     OpenOutside(Web.BepInExPage);
                 return;
             }
@@ -459,9 +522,16 @@ namespace PeripeteiaModManager
 
         void Folder_Click(object sender, RoutedEventArgs e) => ChooseFolder();
 
+        void OpenFolder_Click(object sender, RoutedEventArgs e)
+        {
+            // not with UseShellExecute: Windows could take "...\Peripeteia" for a Peripeteia.exe next to the folder
+            if (Linux.Here) Linux.Open(game.Folder);
+            else Process.Start("explorer.exe", $"\"{game.Folder}\"")?.Dispose();
+        }
+
         async void ChooseFolder()
         {
-            var dialog = new OpenFileDialog { Title = "Where is Peripeteia.exe?", Filter = "Peripeteia.exe|Peripeteia.exe", InitialDirectory = game?.Folder ?? Linux.Home };
+            var dialog = new OpenFileDialog { Title = T("Where is Peripeteia.exe?"), Filter = "Peripeteia.exe|Peripeteia.exe", InitialDirectory = game?.Folder ?? Linux.Home };
             if (dialog.ShowDialog(this) != true) return;
             game = new Game(Path.GetDirectoryName(dialog.FileName));
             settings.GameFolder = game.Folder;

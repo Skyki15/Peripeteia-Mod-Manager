@@ -9,6 +9,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using static PeripeteiaModManager.Texts;
 
 namespace PeripeteiaModManager
 {
@@ -24,6 +25,7 @@ namespace PeripeteiaModManager
         Task<bool> browser;             // starting, or started
         string next;                    // the page to open
         ListedMod wanted;               // the mod whose page was opened from the list
+        Func<string> hint = () => "";   // the line above the page
         readonly Dictionary<string, CoreWebView2DownloadOperation> downloads = new Dictionary<string, CoreWebView2DownloadOperation>();
         // The browser takes several hundred megabytes, so it closes when nobody has looked at it for a while.
         readonly DispatcherTimer unused = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
@@ -57,10 +59,13 @@ namespace PeripeteiaModManager
         {
             wanted = mod;
             next = address;
-            Hint.Text = $"Scroll down and click the red \"Download Now\" button. The manager installs {mod.Name} when the download is done.";
+            hint = () => T("Scroll down and click the red \"Download Now\" button. The manager installs {0} when the download is done.", mod.Name);
+            ShowHint();
             if (PageTab.IsChecked == true) await Browse();
             else PageTab.IsChecked = true;      // that opens it
         }
+
+        void ShowHint() => Hint.Text = hint();
 
         async Task Browse()
         {
@@ -73,7 +78,8 @@ namespace PeripeteiaModManager
             {
                 if (browser != null) return;    // back to the page that was open before
                 next = ModDB.Addons;
-                Hint.Text = "Download any Peripeteia mod or skin here and the manager installs it.";
+                hint = () => T("Download any Peripeteia mod or skin here and the manager installs it.");
+                ShowHint();
             }
             if (await (browser ?? (browser = StartBrowser())))
             {
@@ -94,6 +100,7 @@ namespace PeripeteiaModManager
             {
                 var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Store.Folder, "Browser"));
                 var view = new WebView2 { DefaultBackgroundColor = Color.FromArgb(5, 11, 9) };
+                view.GotFocus += (s, e) => LanguageList.IsOpen = false;     // a click on the page doesn't close the list by itself
                 PageHost.Child = view;
                 await view.EnsureCoreWebView2Async(environment);
                 web = view;
@@ -171,7 +178,7 @@ namespace PeripeteiaModManager
             // later, because the browser stands still until its event is over
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (AskWindow.Ask(this, "This link leaves ModDB", $"It leads to {uri.IdnHost}\n\nAds can look like download buttons. ModDB's own button is red and says \"Download Now\".", "Open in my browser", "Stay here"))
+                if (AskWindow.Ask(this, T("This link leaves ModDB"), T("It leads to {0}\n\nAds can look like download buttons. ModDB's own button is red and says \"Download Now\".", uri.IdnHost), T("Open in my browser"), T("Stay here")))
                     OpenOutside(address);
             }));
         }
@@ -194,7 +201,7 @@ namespace PeripeteiaModManager
             {
                 e.Cancel = true;
                 Store.Log($"Not downloaded: {name} from {page}");
-                Tell($"{name} was not downloaded. The manager only takes .zip, .7z and .rar files from ModDB.");
+                Tell(T("{0} was not downloaded. The manager only takes .zip, .7z and .rar files from ModDB.", name));
             }
             if (again) return;
             // the window that says "Wait for the download to begin" has done its job. Normally it lies on top of the mod's page
@@ -211,8 +218,8 @@ namespace PeripeteiaModManager
             void Show()
             {
                 long done = download.BytesReceived, size = (long)(download.TotalBytesToReceive ?? 0);
-                ShowProgress("Downloading " + name, done, size);
-                if (size > 0 && done >= size) Tell($"Windows is checking {name} for viruses.");     // takes half a second, but sometimes ten
+                ShowProgress(name, done, size);
+                if (size > 0 && done >= size) Tell(T("Windows is checking {0} for viruses.", name));     // takes half a second, but sometimes ten
             }
 
             downloads[address] = download;
@@ -230,8 +237,8 @@ namespace PeripeteiaModManager
                     try { File.Delete(download.ResultFilePath); }
                     catch (Exception problem) when (problem is IOException || problem is UnauthorizedAccessException) { }   // tidied up later
                     Tell(download.InterruptReason == CoreWebView2DownloadInterruptReason.UserCanceled
-                        ? $"The download of {name} was stopped."
-                        : $"The download of {name} failed. Try it again.");
+                        ? T("The download of {0} was stopped.", name)
+                        : T("The download of {0} failed. Try it again.", name));
                 }
             };
         }
@@ -257,12 +264,18 @@ namespace PeripeteiaModManager
             if (next == null) wanted = null;
             else OpenOutside(next);
             next = null;
+            ShowOutside();
+        }
 
-            OutsideTitle.Text = wanted?.Name ?? "ModDB opens in your own browser";
-            OutsideText.Text = (wanted == null ? "Download any Peripeteia mod or skin there." : "The page is open in your browser. Scroll down there and click the red \"Download Now\" button.")
-                + (arrivals == null ? "\n\nWhen the download is done, drag the file into this window."
-                    : $"\n\nThe manager waits for the file in {Linux.Outside(arrivals.Folder)} and {(wanted == null ? "asks if it should install it" : "installs it")}. If your browser saves it somewhere else, drag it into this window or click \"Install a file...\".")
-                + (Linux.Here ? "" : "\n\nThe browser in this window didn't start. It needs Microsoft Edge WebView2, which is normally part of Windows.");
+        void ShowOutside()
+        {
+            var folder = arrivals == null ? null : Linux.Outside(arrivals.Folder);
+            OutsideTitle.Text = wanted?.Name ?? T("ModDB opens in your own browser");
+            OutsideText.Text = (wanted == null ? T("Download any Peripeteia mod or skin there.") : T("The page is open in your browser. Scroll down there and click the red \"Download Now\" button."))
+                + "\n\n" + (folder == null ? T("When the download is done, drag the file into this window.")
+                    : (wanted == null ? T("The manager waits for the file in {0} and asks if it should install it.", folder) : T("The manager waits for the file in {0} and installs it.", folder))
+                      + " " + T("If your browser saves it somewhere else, drag it into this window or click \"Install a file...\"."))
+                + (Linux.Here ? "" : "\n\n" + T("The browser in this window didn't start. It needs Microsoft Edge WebView2, which is normally part of Windows."));
             AgainButton.Visibility = wanted == null ? Visibility.Collapsed : Visibility.Visible;
             AddonsButton.Style = (Style)FindResource(wanted == null ? "Main" : (object)typeof(Button));
         }
@@ -275,9 +288,10 @@ namespace PeripeteiaModManager
             {
                 var name = Path.GetFileName(file);
                 if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    Tell($"{name} is new in your downloads folder. If it's a mod, {(Linux.Here ? "unpack it and drag the folder" : "drag it")} into this window.");
+                    Tell(Linux.Here ? T("{0} is new in your downloads folder. If it's a mod, unpack it and drag the folder into this window.", name)
+                        : T("{0} is new in your downloads folder. If it's a mod, drag it into this window.", name));
                 else if (!await Task.Run(() => Package.MayHaveMod(file)))
-                    Tell($"{name} is new in your downloads folder, but there is no mod or skin in it.");
+                    Tell(T("{0} is new in your downloads folder, but there is no mod or skin in it.", name));
                 else
                 {
                     if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;

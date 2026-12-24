@@ -7,16 +7,30 @@ using System.Text;
 
 namespace PeripeteiaModManager
 {
-    /// <summary>A problem the player can read and do something about.</summary>
+    /// <summary>A problem the player can read and do something about. Its Message is English, for the log.</summary>
     class UserError : Exception
     {
-        public UserError(string message, Exception cause = null) : base(message, cause) { }
+        readonly string english;
+        readonly object[] values;
+
+        /// <summary>For the player, in their language.</summary>
+        public string Shown => Texts.T(english, values);
+
+        public UserError(string english, params object[] values) : this(null, english, values) { }
+
+        public UserError(Exception cause, string english, params object[] values) : base(values.Length == 0 ? english : string.Format(english, values), cause)
+        {
+            this.english = english;
+            this.values = values;
+        }
     }
 
     [DataContract]
     sealed class Settings
     {
         [DataMember(Name = "gameFolder")] public string GameFolder { get; set; }
+        /// <summary>The English name of the language. English until the player chooses one.</summary>
+        [DataMember(Name = "language", EmitDefaultValue = false)] public string Language { get; set; }
     }
 
     /// <summary>The manager's own folder: settings, log, downloads and the browser's data.</summary>

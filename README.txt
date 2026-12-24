@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 1.0.0
+Peripeteia Mod Manager 1.1.0
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -24,6 +24,15 @@ It needs Windows 10 or 11 (64-bit). The ModDB tab uses Microsoft Edge
 WebView2, which is part of Windows 11 and of almost every Windows 10.
 Without it ModDB opens in your own browser, and the manager waits for the
 file in your downloads folder.
+
+
+LANGUAGE
+--------
+Click the flag at the top right to choose a language: English, German, French,
+Spanish, Italian, Brazilian Portuguese, Polish, Russian, Ukrainian, Japanese,
+Korean or Simplified Chinese. ModDB itself and this file are only in English.
+No native speakers have checked the translations yet. If you find a mistake,
+please report it.
 
 
 LINUX
@@ -55,6 +64,8 @@ MODS
 - Updates are at the top. "Update" opens the mod's ModDB page.
 - On ModDB, scroll down and click the red "Download Now" button. The other
   "Download" buttons on the page are ads.
+- "Open game folder" at the bottom shows the game's files. A click on the
+  folder's name next to it lets you choose another game folder.
 - The switch turns a mod on or off without deleting it. A mod that is off
   waits in BepInEx\plugins-off.
 - "Remove" puts the mod into the Recycle Bin. Its settings stay.
@@ -118,8 +129,13 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+1.1.0
+- The manager speaks twelve languages. The flag at the top right changes the
+  language.
+- New button "Open game folder".
+
 1.0.0
-- First release on ModDB. The versions below were for testing.
+- First release. The versions below were for testing.
 - New icon.
 
 0.3.2

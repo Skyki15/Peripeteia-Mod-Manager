@@ -26,12 +26,20 @@ namespace PeripeteiaModManager
             DispatcherUnhandledException += (s, problem) =>
             {
                 Store.Log(problem.Exception.ToString());
-                AskWindow.Say(MainWindow, "Something went wrong", $"{problem.Exception.Message}\n\nThe details are in {Store.LogFile}");
+                AskWindow.Say(MainWindow, Texts.T("Something went wrong"), Texts.T("{0}\n\nThe details are in {1}", problem.Exception.Message, Store.LogFile));
                 problem.Handled = true;
             };
-            if (Linux.Here) Resources["Font"] = Resources["HeadFont"] = new FontFamily(Linux.Fonts);
             MainWindow = new MainWindow(Option("--game"));
             MainWindow.Show();
+        }
+
+        /// <summary>From now on everything is said in this language. What is on the screen already has to be drawn again.</summary>
+        internal static void Use(LanguageInfo language)
+        {
+            Texts.Now = language;
+            Current.Resources["Font"] = new FontFamily(language.Fonts(Linux.Here ? Linux.Fonts : "Segoe UI"));
+            Current.Resources["HeadFont"] = new FontFamily(language.Fonts(Linux.Here ? Linux.Fonts : "Bahnschrift, Segoe UI"));
+            TExtension.ShowAgain();
         }
 
         [DllImport("dwmapi.dll")]

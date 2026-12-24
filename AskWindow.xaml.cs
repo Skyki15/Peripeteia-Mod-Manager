@@ -20,11 +20,11 @@ namespace PeripeteiaModManager
             Yes.IsCancel = true;        // Esc closes a message too
         }
 
-        public static bool Ask(Window owner, string title, string message, string yes, string no = "Cancel") =>
-            new AskWindow(owner, title, message, yes, no).ShowDialog() == true;
+        public static bool Ask(Window owner, string title, string message, string yes, string no = null) =>
+            new AskWindow(owner, title, message, yes, no ?? Texts.T("Cancel")).ShowDialog() == true;
 
         public static void Say(Window owner, string title, string message) =>
-            new AskWindow(owner, title, message, "OK", null).ShowDialog();
+            new AskWindow(owner, title, message, Texts.T("OK"), null).ShowDialog();
 
         void Yes_Click(object sender, RoutedEventArgs e) => DialogResult = true;
     }
