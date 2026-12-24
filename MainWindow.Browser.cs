@@ -16,8 +16,8 @@ namespace PeripeteiaModManager
     /// <summary>
     /// ModDB inside the window. This is a normal browser (Microsoft Edge WebView2, part of Windows): the player reads the page
     /// and clicks its download button. The manager takes the finished file, closes ModDB's download window and remembers which
-    /// addons with which pictures were on the page. Apart from that it never clicks or reads anything there, and it opens no page
-    /// by itself. Ads are not blocked: they pay for ModDB.
+    /// addons were on the page, with their pictures and summaries. Apart from that it never clicks or reads anything there, and it
+    /// opens no page by itself. Ads are not blocked: they pay for ModDB.
     /// On Linux there is no WebView2. There ModDB opens in the player's own browser, see the end of this file.
     /// </summary>
     public partial class MainWindow

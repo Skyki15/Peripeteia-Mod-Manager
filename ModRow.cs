@@ -58,12 +58,17 @@ namespace PeripeteiaModManager
         public bool HasUpdate { get; }
         public string Group { get; }
         public string Title { get; }
-        public string Details { get; }
-        public string About { get; }
+        /// <summary>The version, and who made it.</summary>
+        public string Details => version + ((author ?? addon?.Author) is string who ? "  " + T("by {0}", who) : "");
+        /// <summary>The sentence from the mod list, which is short and translated, or else ModDB's summary.</summary>
+        public string About => second ? "" : HasSentence ? T(Listed.About) : addon?.About ?? "";
+        /// <summary>A summary can be long. Two lines of it are as high as the picture.</summary>
+        public double AboutHeight => HasSentence ? double.PositiveInfinity : 37;
+        bool HasSentence => !string.IsNullOrWhiteSpace(Listed?.About);
         public string Status { get; }
         public Brush StatusColor { get; }
 
-        readonly string letters;
+        readonly string letters, version, author;
         readonly bool second;
         Addon addon;
         Picture picture;
@@ -75,7 +80,8 @@ namespace PeripeteiaModManager
             set
             {
                 addon = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PageVisible)));
+                foreach (var name in new[] { nameof(Details), nameof(About), nameof(AboutVisible), nameof(PageVisible) })
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
             }
         }
         /// <summary>The one in the mod list is only for an addon that the manager hasn't seen on ModDB yet.</summary>
@@ -120,9 +126,8 @@ namespace PeripeteiaModManager
             this.second = second;
             Listed = second ? null : listed;
             Title = listed?.Name ?? (mod.Main.Name != "" ? mod.Main.Name : Path.GetFileNameWithoutExtension(mod.Path));
-            var version = mod?.Main.Version ?? listed.Version;
-            Details = version + (string.IsNullOrWhiteSpace(listed?.Author) ? "" : "  " + T("by {0}", listed.Author));
-            About = second || listed?.About == null ? "" : T(listed.About);     // the bundled list has translations, a newer sentence stays English
+            version = mod?.Main.Version ?? listed.Version;
+            author = string.IsNullOrWhiteSpace(listed?.Author) ? null : listed.Author;
 
             int age = Listed != null && mod != null ? Versions.Compare(mod.Main.Version, Listed.Version) : 0;
             HasUpdate = age < 0;

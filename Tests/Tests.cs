@@ -1154,7 +1154,8 @@ namespace PeripeteiaModManager.Tests
         const string AddonPage = "https://www.moddb.com/games/peripeteia/addons/", AddonPicture = "https://media.moddb.com/cache/images/downloads/1/";
 
         /// <summary>What the manager reads from a page, see KnownAddons.Script.</summary>
-        static string Seen(string name, string page, string picture) => $"{{\"name\":\"{name}\",\"page\":\"{page}\",\"picture\":\"{picture}\"}}";
+        static string Seen(string name, string page, string picture, string about = null, string author = null) => $"{{\"name\":\"{name}\",\"page\":\"{page}\",\"picture\":\"{picture}\""
+            + (about == null ? "" : $",\"about\":\"{about}\"") + (author == null ? "" : $",\"author\":\"{author}\"") + "}";
 
         static KnownAddons Knowing(params string[] seen)
         {
@@ -1166,23 +1167,23 @@ namespace PeripeteiaModManager.Tests
 
         static void Test_The_feed()
         {
-            string Item(string name, string page, string picture) => $"<item><title>{name}</title><link>{AddonPage}{page}</link>"
-                + (picture == null ? "" : $"<enclosure url=\"{picture}\" length=\"0\" type=\"image/gif\" />") + "</item>";
-            Action<Stream> Feed(params string[] items) => Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>Addon files RSS feed &#45; Peripeteia - ModDB</title>"
+            string Item(string name, string page, string picture, string about = "") => $"<item><title>{name}</title><link>{AddonPage}{page}</link><description><![CDATA[<img src=\"{picture}\" /><br />{about}]]></description>"
+                + (picture == null ? "" : $"<enclosure url=\"{picture}\" length=\"0\" type=\"image/gif\" /><media:content url=\"{picture}\"><media:title type=\"plain\">{name}</media:title><media:description type=\"plain\">{about}</media:description></media:content>") + "</item>";
+            Action<Stream> Feed(params string[] items) => Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel><title>Addon files RSS feed &#45; Peripeteia - ModDB</title>"
                 + string.Concat(items) + "</channel></rss>"));
             var saved = Path.Combine(Store.Folder, "addons.json");
             void Load() => KnownAddons.Load().LoadFeed().Wait();                              // everything as after a new start
             string Picture(string page, string name = null) => KnownAddons.Load().Picture(page == null ? null : AddonPage + page, null, name);
             void Later(double hours)
             {
-                string text = File.ReadAllText(saved), later = Regex.Replace(text, @"(?<=""feedLoaded"": )\d+", m => (long.Parse(m.Value) - TimeSpan.FromHours(hours).Ticks).ToString());
+                string text = File.ReadAllText(saved), later = Regex.Replace(text, @"(?<=""feedTime"": )\d+", m => (long.Parse(m.Value) - TimeSpan.FromHours(hours).Ticks).ToString());
                 Is(later != text, "there is no time in the file");
                 File.WriteAllText(saved, later);
             }
 
             var newest = Feed(Item("New", "new", AddonPicture + "4/thumb_620x2000/n.png"), Item("GUN PACK", "gun-pack", AddonPicture + "3/thumb_620x2000/better.gif"));
             KnownAddons.Feed = Serve(
-                Feed(Item("Marie&#039;s Wardrobe", "maries-wardrobe", AddonPicture + "2/thumb_620x2000/mw.png"), Item("GUN PACK", "gun-pack", AddonPicture + "3/other_size/g.gif"),
+                Feed(Item("Marie&#039;s Wardrobe", "maries-wardrobe", AddonPicture + "2/thumb_620x2000/mw.png", "Change Marie&#39;s\n outfit &amp; more. "), Item("GUN PACK", "gun-pack", AddonPicture + "3/other_size/g.gif"),
                     Item("Elsewhere", "elsewhere", "https://evil.example/downloads/x.gif"), Item("Without", "without", null)),
                 Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE html><title>Just a moment...")),
                 newest, newest, Answer("503 Service Unavailable"));
@@ -1192,6 +1193,8 @@ namespace PeripeteiaModManager.Tests
             Same(AddonPicture + "2/crop_120x90/mw.png", Picture("maries-wardrobe"));
             Same(AddonPicture + "2/crop_120x90/mw.png", Picture(null, "Marie's Wardrobe"));
             Same(AddonPicture + "3/other_size/g.gif", Picture("gun-pack", "another name"));
+            Same("Change Marie's outfit & more.", KnownAddons.Load().Find(null, null, "Marie's Wardrobe").About);
+            Is(KnownAddons.Load().Find(null, null, "GUN PACK").About == null, "has no summary");
             Is(Picture("x", "GUN PACK") == null, "the page counts, not the name");
             Is(Picture("elsewhere") == null && Picture("without") == null && Picture(null, "Without") == null && Picture(null, null) == null, "no picture");
 
@@ -1243,6 +1246,37 @@ namespace PeripeteiaModManager.Tests
             Is(addons.Picture("https://evil.example/games/peripeteia/addons/dodge-addon", null, "Dodge") == null, "another web site");
             Is(addons.LearnPage("[" + Seen("Evade Addon", AddonPage + "dodge-addon", AddonPicture + "323/322814/crop_120x90/new.gif") + "]")
                && addons.Picture(null, null, "Evade") != null && addons.Picture(null, null, "Dodge") == null, "it has another name now");
+        }
+
+        static void Test_Summaries()
+        {
+            const string whole = "Play it in other languages. Click the flag on the main menu, and that's it.", cut = "Play it in other languages. Click the flag...";
+            var addons = Knowing();
+            bool See(string about, string author = null) => addons.LearnPage("[" + Seen("Languages", AddonPage + "languages", AddonPicture + "1/l.png", about, author) + "]");
+            void Knows(string about, string author)
+            {
+                foreach (var known in new[] { addons, KnownAddons.Load() })
+                {
+                    Same(about, known.Find(null, null, "Languages").About);
+                    Same(author, known.Find(null, null, "Languages").Author);
+                }
+            }
+            Is(See(null), "a new addon");
+            Knows(null, null);
+            Is(See(cut) && !See(cut), "the beginning is better than nothing");
+            Knows(cut, null);
+            Is(See("Play it in other languages. Click the flag on the main..."), "a longer beginning");
+            Is(See("  " + whole.Replace(" Click", "\\n\\t Click") + "\\n"), "the whole summary");
+            Knows(whole, null);
+            Is(!See(cut) && !See(whole) && !See(null) && !See(" "), "a page only has the beginning, or nothing");
+            Knows(whole, null);
+
+            Is(See(cut, "\\n\\t\\tSomebody ") && !See(cut, "Somebody") && !See(cut), "its own page says who made it");
+            Knows(whole, "Somebody");
+            Is(See("Now it speaks more..."), "another summary");
+            Knows("Now it speaks more...", "Somebody");
+            Is(See("Now it speaks more... and more.", "Another"), "another uploader");
+            Knows("Now it speaks more... and more.", "Another");
         }
 
         static void Test_Addon_names()

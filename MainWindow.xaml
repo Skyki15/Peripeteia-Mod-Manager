@@ -96,7 +96,7 @@
                                     <TextBlock TextTrimming="CharacterEllipsis">
                                         <Run Text="{Binding Title, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" /><Run Text="   " /><Run Text="{Binding Details, Mode=OneWay}" Foreground="{StaticResource Dim}" />
                                     </TextBlock>
-                                    <TextBlock Text="{Binding About}" Visibility="{Binding AboutVisible}" Foreground="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding About}" Visibility="{Binding AboutVisible}" Foreground="{StaticResource Dim}" TextWrapping="Wrap" TextTrimming="WordEllipsis" LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="{Binding AboutHeight}" Margin="0,2,0,0" />
                                     <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVisible}" Foreground="{Binding StatusColor}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                 </StackPanel>
 

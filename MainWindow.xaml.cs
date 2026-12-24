@@ -200,7 +200,7 @@ namespace PeripeteiaModManager
             ShowAddons();
         }
 
-        /// <summary>Gives every line what the manager knows about its mod from ModDB: the picture, and the page.</summary>
+        /// <summary>Gives every line what the manager knows about its mod from ModDB: the picture, the summary, who made it and the page.</summary>
         void ShowAddons()
         {
             foreach (var row in Rows.Items.OfType<ModRow>())

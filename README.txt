@@ -119,10 +119,11 @@ GOOD TO KNOW
 
 WHAT IT DOES ONLINE
 -------------------
-At every start it reads the mod list from GitHub. The mods' icons come from
-ModDB, about 13 MB the first time. After that they stay on your PC, and the
-manager only loads new and changed ones. It gets BepInEx from
-builds.bepinex.dev. The manager itself sends nothing about you or your mods.
+At every start it reads the mod list from GitHub. The mods' summaries and
+icons come from ModDB, about 13 MB the first time. After that they stay on
+your PC, and the manager only loads new and changed ones. It gets BepInEx
+from builds.bepinex.dev. The manager itself sends nothing about you or your
+mods.
 The ModDB tab is a browser window made with Microsoft Edge, so ModDB and its
 ads can see as much there as in any other browser.
 
@@ -140,8 +141,8 @@ CHANGELOG
 - The manager recognizes Peripeteia mods by their files and no longer asks
   about the ones it doesn't know. It asks when a mod seems to be for another
   game.
-- Mods from ModDB get their picture and the button "ModDB page" by themselves
-  now, whoever made them.
+- Mods from ModDB get their picture, their summary and the button "ModDB page"
+  by themselves now, whoever made them.
 - When a file has several mods in it, older ones no longer replace your newer
   versions. The manager installs the rest and tells you what stays.
 - The ModDB tab only takes files from ModDB's own servers, because ads can
