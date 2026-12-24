@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "gameUpdate": "Metanoia",
   "managerVersion": "0.2.0",
   "managerPage": "https://github.com/Skyki15/Peripeteia-Mod-Manager",
@@ -38,7 +38,7 @@
       "name": "Marie's Wardrobe",
       "author": "SkyKi",
       "guid": "community.peripeteia.characterskinchanger",
-      "version": "1.0.7",
+      "version": "1.0.6",
       "worksWith": "Metanoia",
       "about": "Change Marie's outfit in the game and wear skins made by other players.",
       "page": "https://www.moddb.com/games/peripeteia/addons/maries-wardrobe",
