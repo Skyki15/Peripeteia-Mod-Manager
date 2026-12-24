@@ -366,7 +366,7 @@ namespace PeripeteiaModManager
             try
             {
                 game.Start();
-                Tell(game.IsInLinuxSteam ? "Steam starts Peripeteia. If nothing happens, open Steam first and try again." : "Peripeteia is starting.");
+                Tell(game.IsInLinuxSteam ? "Steam starts Peripeteia." : "Peripeteia is starting.");
             }
             catch (Exception problem)
             {

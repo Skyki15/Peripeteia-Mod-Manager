@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 0.3.1
+Peripeteia Mod Manager 0.3.2
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -42,7 +42,8 @@ WHAT IT DOES ONLINE says where it is).
 - ModDB opens in your own browser, and the manager waits for the file in
   your downloads folder. The mod you clicked "Get" or "Update" for is
   installed right away. For any other mod or skin the manager asks first.
-- "Start game" starts Peripeteia through your Linux Steam.
+- "Start game" starts Peripeteia through your Linux Steam. Steam has to be
+  open for that.
 - Unpack .7z and .rar files first, then drag the unpacked folder into the
   window.
 - "Remove" puts a mod into your desktop's trash.
@@ -117,6 +118,10 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+0.3.2
+- Linux: "Start game" also works when your Steam is a Snap or Flatpak package.
+  If Steam isn't open, the manager says so.
+
 0.3.1
 - Linux: a font that is easier to read.
 

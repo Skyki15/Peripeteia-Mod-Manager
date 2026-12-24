@@ -4,8 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace PeripeteiaModManager
 {
@@ -49,9 +51,72 @@ namespace PeripeteiaModManager
             return path.Success ? path.Groups[1].Value : null;
         }
 
-        /// <summary>Opens a web page in the player's Linux browser, or a steam:// address in the Linux Steam.</summary>
+        /// <summary>Opens a web page in the player's Linux browser. A steam:// address opens Steam, but only in a Wine without Proton.</summary>
         public static void Open(string address) =>
             Process.Start(new ProcessStartInfo(Opener, $"\"{address}\"") { UseShellExecute = false })?.Dispose();
+
+        /// <summary>
+        /// Hands a steam:// address to the Linux Steam the way Steam's own tools do it: an open Steam reads what is written into its
+        /// pipe. winebrowser.exe only finds the pipe of a normal Steam. Flatpak and Snap give Steam a home folder of its own.
+        /// </summary>
+        /// <returns>false when there is no open Steam.</returns>
+        public static bool TellSteam(string address)
+        {
+            if (Home == null) return false;
+            var line = Encoding.ASCII.GetBytes($"'~/.steam/root/ubuntu12_32/steam' '{address}'\n");
+            foreach (var home in new[] { "", @".var\app\com.valvesoftware.Steam", @"snap\steam\common" })
+            {
+                var pipe = Path.Combine(Home, home, @".steam\steam.pipe");
+                int problem = WriteToPipe(pipe, line);
+                Store.Log($"{address} to {Outside(pipe)}: {(problem == 0 ? "done" : $"error {problem:X}")}");
+                if (problem == 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Opens a Linux pipe for nothing but writing. With new FileStream(...) Wine would open it for reading as well, and then Linux
+        /// says that all is well even if nobody is at the other end.
+        /// </summary>
+        /// <returns>0, or what went wrong. C000000E: nobody reads it, so Steam is closed. C000000F, C0000034, C000003A: there is no such pipe.</returns>
+        static int WriteToPipe(string path, byte[] text)
+        {
+            path = @"\??\" + path;
+            var letters = Marshal.StringToHGlobalUni(path);
+            var size = (ushort)(path.Length * 2);
+            var name = GCHandle.Alloc(new UnicodeString { Length = size, MaximumLength = size, Buffer = letters }, GCHandleType.Pinned);
+            try
+            {
+                var file = new ObjectAttributes { Length = Marshal.SizeOf(typeof(ObjectAttributes)), ObjectName = name.AddrOfPinnedObject(), Attributes = IgnoreCase };
+                int problem = NtCreateFile(out var handle, WriteData | Synchronize, ref file, out _, IntPtr.Zero, 0, ShareAll, OpenExisting, WaitUntilDone | NoFolder, IntPtr.Zero, 0);
+                if (problem != 0) return problem;
+                using (var pipe = new SafeFileHandle(handle, true))
+                    return NtWriteFile(pipe, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out _, text, text.Length, IntPtr.Zero, IntPtr.Zero);
+            }
+            finally
+            {
+                name.Free();
+                Marshal.FreeHGlobal(letters);
+            }
+        }
+
+        const int WriteData = 0x2, Synchronize = 0x100000, ShareAll = 7, OpenExisting = 1, WaitUntilDone = 0x20, NoFolder = 0x40, IgnoreCase = 0x40;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ObjectAttributes { public int Length; public IntPtr RootDirectory, ObjectName; public int Attributes; public IntPtr SecurityDescriptor, SecurityQualityOfService; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct IoStatus { public IntPtr Status, Information; }
+
+        [DllImport("ntdll.dll")]
+        static extern int NtCreateFile(out IntPtr handle, int access, ref ObjectAttributes file, out IoStatus result, IntPtr size,
+            int attributes, int share, int disposition, int options, IntPtr extra, int extraLength);
+
+        [DllImport("ntdll.dll")]
+        static extern int NtWriteFile(SafeFileHandle handle, IntPtr done, IntPtr routine, IntPtr context, out IoStatus result, byte[] text, int length, IntPtr offset, IntPtr key);
 
         /// <summary>A Linux path the way Wine shows it: /mnt/games is Z:\mnt\games. Other paths stay as they are.</summary>
         public static string InWine(string path) => path.StartsWith("/") ? Root + path.Replace('/', '\\') : path;

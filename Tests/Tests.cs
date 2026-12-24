@@ -818,7 +818,18 @@ namespace PeripeteiaModManager.Tests
                 Is(!steam.IsInLinuxSteam, "this is Windows");
                 OnLinux(() =>
                 {
-                    steam.Start();
+                    // An open Steam reads the address from its pipe. Here that is a normal file.
+                    foreach (var home in new[] { "", "snap/steam/common/", ".var/app/com.valvesoftware.Steam/" })
+                    {
+                        var pipe = $"linux/home/marie/{home}.steam/steam.pipe";
+                        Write(pipe, "");
+                        steam.Start();
+                        Same("'~/.steam/root/ubuntu12_32/steam' 'steam://rungameid/1437760'\n", File.ReadAllText(At(pipe)));
+                        File.Delete(At(pipe));
+                    }
+
+                    // without one, Linux may be able to open Steam
+                    Fails(() => steam.Start(), "found no open Steam");
                     for (int i = 0; i < 100 && !(File.Exists(At("opened.txt")) && File.ReadAllText(At("opened.txt")) != ""); i++) System.Threading.Thread.Sleep(50);
                     Same("steam://rungameid/1437760", File.ReadAllText(At("opened.txt")));
                     Loader("bep/");
