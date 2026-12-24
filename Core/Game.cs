@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Mono.Cecil;
 
 namespace PeripeteiaModManager
 {
@@ -90,6 +91,22 @@ namespace PeripeteiaModManager
             if (!File.Exists(Path.Combine(Folder, "winhttp.dll"))) return Loader.Missing;   // starts BepInEx with the game
             var interop = Path.Combine(BepInEx, "interop");
             return Directory.Exists(interop) && Directory.EnumerateFiles(interop, "*.dll").Any() ? Loader.Ready : Loader.NeverStarted;
+        }
+
+        /// <summary>The names of the game's own classes. BepInEx writes them down at the first start, before that this is null.</summary>
+        public HashSet<string> Classes()
+        {
+            var file = Path.Combine(BepInEx, "interop", "Assembly-CSharp.dll");
+            if (!File.Exists(file)) return null;
+            try
+            {
+                using (var module = ModuleDefinition.ReadModule(file)) return new HashSet<string>(module.Types.Select(t => t.FullName));
+            }
+            catch (Exception e)
+            {
+                Store.Log($"Reading {file}: {e.GetType().Name}, {e.Message}");
+                return null;
+            }
         }
 
         /// <summary>

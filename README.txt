@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 1.0.0
+Peripeteia Mod Manager 1.1.0
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -62,6 +62,8 @@ MODS
 ----
 - "Start game" starts Peripeteia through Steam, like Steam's own Play button.
 - Updates are at the top. "Update" opens the mod's ModDB page.
+- When a mod's line doesn't say whether it's up to date, click "ModDB page"
+  to see if there is a newer version.
 - On ModDB, scroll down and click the red "Download Now" button. The other
   "Download" buttons on the page are ads.
 - "Open game folder" at the bottom shows the game's files. A click on the
@@ -103,9 +105,14 @@ GOOD TO KNOW
 - Close the game first. Windows locks the files of running mods.
 - Your settings and the files you added to a mod's folder stay when a mod
   is updated. If something goes wrong half way, everything is put back.
-- The manager asks before it installs a mod it doesn't know. A mod can do
-  everything a program can do on your PC, so only install mods from people
-  you trust.
+- Some files have several mods in them. If you already have a newer version
+  of one of these, yours stays and the manager only installs the rest. To get
+  the older version anyway, remove yours first.
+- The manager recognizes Peripeteia mods by their files and installs any of
+  them, whoever made it. It asks when a mod seems to be for another game or
+  is older than the one you have.
+- A mod can do everything a program can do on your PC, so only install mods
+  from people you trust.
 - Files that replace parts of the game itself, instead of going into the
   BepInEx folder, have to be installed by hand.
 
@@ -129,6 +136,17 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+1.1.0
+- The manager recognizes Peripeteia mods by their files and no longer asks
+  about the ones it doesn't know. It asks when a mod seems to be for another
+  game.
+- Mods from ModDB get their picture and the button "ModDB page" by themselves
+  now, whoever made them.
+- When a file has several mods in it, older ones no longer replace your newer
+  versions. The manager installs the rest and tells you what stays.
+- The ModDB tab only takes files from ModDB's own servers, because ads can
+  start downloads too.
+
 1.0.0
 - First release. The versions below were for testing.
 - The manager speaks twelve languages. The flag at the top right changes the

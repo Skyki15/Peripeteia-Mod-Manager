@@ -31,7 +31,6 @@ Get {0} = Scarica {0}
 {0} on or off = Attiva o disattiva {0}
 {0} on ModDB = {0} su ModDB
 Another copy, in {0} = Un'altra copia, in {0}
-Not in the mod list, so there is no way to tell if it's outdated = Non è nell'elenco delle mod, quindi non si può sapere se è aggiornata
 Outdated = Non aggiornata
 Newer than the mod list ({0}) = Più recente dell'elenco delle mod ({0})
 Up to date = Aggiornata
@@ -69,7 +68,8 @@ The skins are installed, but only the mod Marie's Wardrobe can show them, and yo
 Get it on ModDB = Scaricala da ModDB
 Not now = Non ora
 {0} {1} is older than the {2} you have. = {0} {1} è più vecchia della versione {2} che hai.
-Not in the mod list: {0}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from. = Non presente nell'elenco delle mod: {0}. Una mod può fare sul tuo PC tutto quello che può fare un programma, quindi installala solo se ti fidi della provenienza.
+{0} {1} stays, because this file only has the older {2}. = {0} {1} resta, perché in questo file c'è solo la versione {2}, più vecchia.
+{0} doesn't seem to be made for Peripeteia, so it probably won't work. = {0} non sembra fatta per Peripeteia, quindi probabilmente non funzionerà.
 There is no mod in this file, only files for {0}. = In questo file non c'è nessuna mod, solo file per {0}.
 This is not the {0} {1} that was checked for the mod list. Its file was changed. = Questa non è la versione di {0} {1} controllata per l'elenco delle mod. Il file è stato modificato.
 That didn't work = Non ha funzionato

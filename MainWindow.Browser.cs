@@ -15,8 +15,9 @@ namespace PeripeteiaModManager
 {
     /// <summary>
     /// ModDB inside the window. This is a normal browser (Microsoft Edge WebView2, part of Windows): the player reads the page
-    /// and clicks its download button. The manager takes the finished file and closes ModDB's download window. Apart from that it
-    /// never clicks or reads anything on the page. Ads are not blocked: they pay for ModDB.
+    /// and clicks its download button. The manager takes the finished file, closes ModDB's download window and remembers which
+    /// addons with which pictures were on the page. Apart from that it never clicks or reads anything there, and it opens no page
+    /// by itself. Ads are not blocked: they pay for ModDB.
     /// On Linux there is no WebView2. There ModDB opens in the player's own browser, see the end of this file.
     /// </summary>
     public partial class MainWindow
@@ -25,10 +26,19 @@ namespace PeripeteiaModManager
         Task<bool> browser;             // starting, or started
         string next;                    // the page to open
         ListedMod wanted;               // the mod whose page was opened from the list
+        string opened;                  // the page that is open, or was before ModDB's waiting page
         Func<string> hint = () => "";   // the line above the page
-        readonly Dictionary<string, CoreWebView2DownloadOperation> downloads = new Dictionary<string, CoreWebView2DownloadOperation>();
+        readonly Dictionary<string, Loading> downloads = new Dictionary<string, Loading>();     // by address
         // The browser takes several hundred megabytes, so it closes when nobody has looked at it for a while.
         readonly DispatcherTimer unused = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+
+        /// <summary>A file on its way, with the mod and the page that were open at the click.</summary>
+        sealed class Loading
+        {
+            public CoreWebView2DownloadOperation Download;
+            public ListedMod Mod;
+            public string Page;
+        }
 
         void ModsTab_Checked(object sender, RoutedEventArgs e)
         {
@@ -55,10 +65,10 @@ namespace PeripeteiaModManager
             PlayPictures();
         }
 
-        async Task OpenPage(string address, ListedMod mod)
+        async Task OpenPage(ListedMod mod)
         {
             wanted = mod;
-            next = address;
+            next = mod.Page;
             hint = () => T("Scroll down and click the red \"Download Now\" button. The manager installs {0} when the download is done.", mod.Name);
             ShowHint();
             if (PageTab.IsChecked == true) await Browse();
@@ -116,6 +126,8 @@ namespace PeripeteiaModManager
             core.Settings.IsGeneralAutofillEnabled = false;
             core.IsMuted = true;            // because of the ads
             core.HistoryChanged += (s, e) => BackButton.IsEnabled = core.CanGoBack;
+            core.SourceChanged += (s, e) => { if (!ModDB.IsWaitingPage(core.Source)) opened = core.Source; };
+            core.DOMContentLoaded += Page_Loaded;
             core.NavigationStarting += Page_Opening;
             core.NewWindowRequested += Page_WantsWindow;
             core.DownloadStarting += Download_Starting;
@@ -163,6 +175,17 @@ namespace PeripeteiaModManager
             if (e.IsUserInitiated) Leave(e.Uri);
         }
 
+        /// <summary>The addons on the page that the player has just opened: that's how their mods get pictures, without loading anything for it.</summary>
+        async void Page_Loaded(object sender, CoreWebView2DOMContentLoadedEventArgs e)
+        {
+            var core = (CoreWebView2)sender;
+            try
+            {
+                if (ModDB.Owns(core.Source) && addons.LearnPage(await core.ExecuteScriptAsync(KnownAddons.Script))) ShowAddons();
+            }
+            catch (Exception problem) { Store.Log("Reading the page: " + problem.Message); }    // for example because the browser has just closed
+        }
+
         void Page_WantsWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
             e.Handled = true;
@@ -191,16 +214,17 @@ namespace PeripeteiaModManager
         {
             e.Handled = true;       // the manager shows the progress itself
             string name = Path.GetFileName(e.ResultFilePath), page = web.CoreWebView2.Source;
-            bool again = downloads.ContainsKey(e.DownloadOperation.Uri);    // it goes on after a break, see below
-            if (ModDB.Owns(page) && Package.CanOpen(name))
+            bool again = downloads.TryGetValue(e.DownloadOperation.Uri, out var before);    // it goes on after a break, see below
+            // Ads can start downloads too. What comes in here gets installed, so it has to come from ModDB's own servers.
+            if (ModDB.Owns(page) && ModDB.Owns(e.DownloadOperation.Uri) && Package.CanOpen(name))
             {
                 e.ResultFilePath = Store.NewDownload(name);
-                Follow(e.DownloadOperation, name, wanted);
+                Follow(name, new Loading { Download = e.DownloadOperation, Mod = again ? before.Mod : wanted, Page = again ? before.Page : opened ?? page });
             }
             else
             {
                 e.Cancel = true;
-                Store.Log($"Not downloaded: {name} from {page}");
+                Store.Log($"Not downloaded: {name} from {e.DownloadOperation.Uri} on {page}");
                 Tell(T("{0} was not downloaded. The manager only takes .zip, .7z and .rar files from ModDB.", name));
             }
             if (again) return;
@@ -209,12 +233,13 @@ namespace PeripeteiaModManager
             else _ = web.CoreWebView2.ExecuteScriptAsync("document.getElementById('cboxClose')?.click()");
         }
 
-        void Follow(CoreWebView2DownloadOperation download, string name, ListedMod mod)
+        void Follow(string name, Loading file)
         {
             // When the connection breaks, the browser tries again by itself and announces the same download once more.
             // Only the newest one counts.
+            var download = file.Download;
             var address = download.Uri;
-            bool Current() => downloads.TryGetValue(address, out var newest) && newest == download;
+            bool Current() => downloads.TryGetValue(address, out var newest) && newest == file;
             void Show()
             {
                 long done = download.BytesReceived, size = (long)(download.TotalBytesToReceive ?? 0);
@@ -222,7 +247,7 @@ namespace PeripeteiaModManager
                 if (size > 0 && done >= size) Tell(T("Windows is checking {0} for viruses.", name));     // takes half a second, but sometimes ten
             }
 
-            downloads[address] = download;
+            downloads[address] = file;
             Show();
             download.BytesReceivedChanged += (s, e) => { if (Current() && download.State == CoreWebView2DownloadState.InProgress) Show(); };
             download.StateChanged += async (s, e) =>
@@ -230,7 +255,7 @@ namespace PeripeteiaModManager
                 if (!Current() || download.State == CoreWebView2DownloadState.InProgress) return;
                 downloads.Remove(address);
                 if (downloads.Count == 0) HideProgress();
-                if (download.State == CoreWebView2DownloadState.Completed) await InstallFile(download.ResultFilePath, mod, true);
+                if (download.State == CoreWebView2DownloadState.Completed) await InstallFile(download.ResultFilePath, file.Mod, file.Page);
                 else
                 {
                     Store.Log($"Download of {name}: {download.InterruptReason}");

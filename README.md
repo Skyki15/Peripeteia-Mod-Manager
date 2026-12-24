@@ -3,9 +3,11 @@
 A program for Windows and Linux that installs and updates mods for Peripeteia. The mods stay on ModDB: their pages open inside the manager, you click the download button there, and the manager puts the files where they belong.
 
 - Shows which of your mods are outdated, and which ones haven't been tested with the newest game update yet.
+- Recognizes Peripeteia mods by their files and installs any of them, whoever made it. It asks when a mod seems to be for another game.
 - Installs .zip, .7z and .rar files, from ModDB or by drag and drop. Your settings and your own files stay. If something goes wrong half way, everything is put back.
+- Keeps your newer mods when a file with several mods brings older ones, and installs the rest.
 - Switches mods on and off, and removes them into the Recycle Bin.
-- Shows the mods' icons from ModDB, animated ones too.
+- Shows the mods' icons from ModDB, animated ones too, and opens their pages. It finds both by itself.
 - Installs skins for Marie's Wardrobe and lists them in their own section.
 - Installs BepInEx if it's missing, and starts the game.
 - Speaks English, German, French, Spanish, Italian, Brazilian Portuguese, Polish, Russian, Ukrainian, Japanese, Korean and Simplified Chinese. The flag at the top right changes the language.
@@ -17,7 +19,9 @@ Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It
 
 ## The mod list
 
-[modlist.json](modlist.json) tells the manager the newest version of each mod. The manager reads it from this repository at every start, so a change here reaches everyone at once. Mods that aren't in the list work too, but the manager can't tell if they're outdated.
+A mod doesn't have to be in any list. The manager installs every Peripeteia mod, and finds its icon and its page on ModDB by itself.
+
+[modlist.json](modlist.json) only adds what a mod's files don't say: its newest version, so that the manager can tell when yours is outdated, a sentence about it, and its line under "More mods on ModDB" for players who don't have it yet. The manager reads the list from this repository at every start, so a change here reaches everyone at once.
 
 **To add your mod**, change the list and open a pull request, or open an issue with this information:
 
@@ -29,7 +33,7 @@ Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It
 | `worksWith` | The newest game update you tested the mod with |
 | `about` | One sentence for the list |
 | `page` | The mod's page on moddb.com |
-| `picture` | The address of the mod's icon: right-click it in ModDB's list of addons and copy the image's address. The manager takes the icons of the ten newest addons from ModDB's RSS feed, so there a new icon shows up by itself. For all older ones this address counts |
+| `picture` | Optional, the manager finds the icons on ModDB by itself (see below). This address is only for an older addon that it hasn't seen there yet: right-click the icon in ModDB's list of addons and copy the image's address |
 | `md5` | Optional: the "MD5 Hash" on the ModDB page. The manager then asks before it installs a different file with the same version |
 
 **Skins for Marie's Wardrobe** don't need to be in the list. The manager recognizes them by the `skin.txt` in their folder, however the zip is packed.
@@ -40,6 +44,15 @@ Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It
 
 `managerVersion` and `managerPage` tell players about a new version of the manager itself.
 
+## How it recognizes a mod
+
+A mod is a DLL with a `[BepInPlugin]` line. It's one for Peripeteia when
+
+- BepInEx can load it there: its class is made from `BepInEx.Unity.IL2CPP.BasePlugin`, and if it has `[BepInProcess]` lines, one of them names Peripeteia,
+- and the game has most of the classes from `Assembly-CSharp` that it uses. The manager looks that up in the list of classes that BepInEx makes when the game starts with it for the first time.
+
+The manager installs such a mod, whoever made it. The zip can have a `BepInEx` folder, a `plugins` folder or just the mod's own files. Of any other mod it says that it doesn't seem to be made for Peripeteia, and asks.
+
 ## Translations
 
 The texts are in [Languages](Languages), one file for each language with lines like `English = translation`. No native speakers have checked them yet, so corrections are welcome: change the file and open a pull request, or open an issue.
@@ -48,9 +61,11 @@ For a new language, add its text file and flag there and a line in [Core/Texts.c
 
 ## Why you click the download button yourself
 
-ModDB has no API and doesn't allow bots on its download pages. So the manager never downloads mods from ModDB by itself and doesn't read its pages: it shows them in a normal browser window and takes the file you downloaded. It only loads the icons itself. Their addresses come from ModDB's [RSS feed](https://rss.moddb.com/games/peripeteia/addons/feed/rss.xml), which is made for programs, and from the mod list.
+ModDB has no API and doesn't allow bots on its download pages. So the manager never opens a page or downloads a mod by itself: it shows ModDB in a normal browser window and takes the file you downloaded.
 
-ModDB [lives on its ads](https://www.moddb.com/news/the-challenge-of-adblock), so the manager doesn't block them. It only mutes the tab, closes ModDB's download window once the download has started, and shows where a link leads before it leaves ModDB, because some ads look like download buttons.
+It only loads the icons itself. It learns their addresses, and those of the mods' pages, from ModDB's [RSS feed](https://rss.moddb.com/games/peripeteia/addons/feed/rss.xml), which is made for programs but only has the ten newest addons, and from the pages you open in the ModDB tab. A mod you download there gets the icon of its page. Any other mod gets the icon of the addon with the same name, where words like "Peripeteia" or "Addon" don't matter.
+
+ModDB [lives on its ads](https://www.moddb.com/news/the-challenge-of-adblock), so the manager doesn't block them. It only mutes the tab, closes ModDB's download window once the download has started, and shows where a link leads before it leaves ModDB, because some ads look like download buttons. Ads can start downloads too, so it only takes files from ModDB's own servers.
 
 ## Building
 

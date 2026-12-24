@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -29,7 +28,7 @@ namespace PeripeteiaModManager
         int scans;
         CancellationTokenSource loaderDownload;
         bool toldAboutWardrobe;                                    // once is enough
-        Feed feed = Feed.Local();
+        readonly KnownAddons addons = KnownAddons.Load();
         readonly Dictionary<string, Task<Picture>> pictures = new Dictionary<string, Task<Picture>>();      // by address
         readonly List<Picture> moving = new List<Picture>();
         readonly Stopwatch clock = new Stopwatch();
@@ -59,14 +58,14 @@ namespace PeripeteiaModManager
         async void Window_Loaded(object sender, RoutedEventArgs e)
         {
             await Refresh();
-            var newest = Feed.Download();
+            var newest = addons.LoadFeed();
             var download = await ModList.Download();
             online = download != null;
             if (online) list = download;
             TellAboutList();
             await Refresh();
-            feed = await newest ?? feed;
-            ShowPictures();
+            await newest;
+            ShowAddons();
         }
 
         void TellAboutList()
@@ -198,29 +197,31 @@ namespace PeripeteiaModManager
             }
             Rows.ItemsSource = lines;
             Rows.UpdateLayout();            // PlayPictures looks at where the lines are
-            ShowPictures();
+            ShowAddons();
         }
 
-        void ShowPictures()
+        /// <summary>Gives every line what the manager knows about its mod from ModDB: the picture, and the page.</summary>
+        void ShowAddons()
         {
-            foreach (var row in Rows.Items.OfType<ModRow>()) _ = ShowPicture(row);
+            foreach (var row in Rows.Items.OfType<ModRow>())
+            {
+                row.Addon = addons.Find(row.Listed?.Page, row.Mod?.Main.Guid, row.Title);
+                _ = ShowPicture(row);
+            }
             PlayPictures();
         }
 
         async Task ShowPicture(ModRow row)
         {
-            var address = PictureOf(row);
+            var address = row.PictureAddress;
             if (address == null) return;
             if (!pictures.TryGetValue(address, out var loading)) pictures[address] = loading = Picture.Load(address);
             var picture = await loading;
             if (picture == null) pictures.Remove(address);      // tries again when the list is drawn the next time
-            if (address != PictureOf(row)) return;              // the feed came in the meantime and has a newer one
+            if (address != row.PictureAddress) return;          // ModDB has another one by now
             row.Picture = picture;
             PlayPictures();
         }
-
-        /// <summary>ModDB's feed has the current pictures of the newest addons, the mod list has those of the others.</summary>
-        string PictureOf(ModRow row) => feed.Picture(row.Listed?.Page, row.Title) ?? row.Listed?.Picture;
 
         /// <summary>Animated pictures only move where the player can see them, so the manager does nothing while the game runs.</summary>
         void PlayPictures()
@@ -294,11 +295,11 @@ namespace PeripeteiaModManager
             return game != null;
         }
 
-        /// <summary>Unpacks a file, asks when something about it is odd, and installs it.</summary>
+        /// <summary>Unpacks a file and installs it. Any mod for Peripeteia will do, it only asks when something about the file is odd.</summary>
         /// <param name="wanted">The mod whose page it was downloaded from.</param>
-        /// <param name="mine">The manager downloaded it and cleans it up.</param>
+        /// <param name="page">The page from which the manager downloaded it. It cleans up such a file. null when it's the player's own.</param>
         /// <param name="arrived">The manager found it in the downloads folder. It could come from anywhere.</param>
-        async Task InstallFile(string file, ListedMod wanted = null, bool mine = false, bool arrived = false)
+        async Task InstallFile(string file, ListedMod wanted = null, string page = null, bool arrived = false)
         {
             await Task.Yield();     // lets the browser or Explorer go on before a question opens
             if (!HaveGame()) { Tell(T("Nothing was installed.")); return; }
@@ -310,25 +311,31 @@ namespace PeripeteiaModManager
                 Tell(T("Installing {0}...", Path.GetFileName(file)));
                 using (var package = await Task.Run(() => Package.Open(file)))
                 {
-                    var doubts = Doubts(package, await Task.Run(() => Mod.In(target)), wanted, file);
+                    var present = await Task.Run(() => Mod.In(target));
+                    bool pack = package.Mods.Count > 1;
+                    var doubts = new List<string>();
                     if (arrived && !package.Mods.Any(m => m.Has(wanted?.Guid)))
-                        doubts.Insert(0, T("{0} is new in your downloads folder. In it: {1}.", Path.GetFileName(file), package.Contents));
-                    if (doubts.Count > 0 && !AskWindow.Ask(this, T("Install this file?"), string.Join("\n\n", doubts), T("Install")))
+                        doubts.Add(T("{0} is new in your downloads folder. In it: {1}.", Path.GetFileName(file), package.Contents));
+                    var stays = await Task.Run(() => package.KeepNewer(present));
+                    doubts.AddRange(package.Doubts(present, await Task.Run(target.Classes), wanted, file));
+                    if (doubts.Count > 0 && !AskWindow.Ask(this, T("Install this file?"), string.Join("\n\n", doubts.Concat(stays)), T("Install")))
                         Tell(T("Nothing was installed."));
                     else
                     {
-                        Tell(await Task.Run(() => package.Install(target)));
+                        Tell(string.Join(" ", stays.Prepend(await Task.Run(() => package.Install(target)))));
+                        addons.Installed(package.Mods.Where(m => list.Find(m) == null), page, pack);
+                        shown = null;       // even the same version can have a picture now
                         if (wanted != null && wanted == this.wanted && package.Mods.Any(m => m.Has(wanted.Guid))) ModsTab.IsChecked = true;
                         skinsWait = package.Skins.Count > 0 && Skin.WardrobeIn(await Task.Run(() => Mod.In(target))) == null;
                     }
                 }
-                if (mine) File.Delete(file);
+                if (page != null) File.Delete(file);
             }
             catch (Exception e)
             {
                 Tell(T("Nothing was installed."));
                 Store.Log($"Installing {file}: {e}");
-                if (!mine) AskWindow.Say(this, T("Not installed"), Explain(e));
+                if (page == null) AskWindow.Say(this, T("Not installed"), Explain(e));
                 else if (AskWindow.Ask(this, T("Not installed"), Explain(e), T("Show the downloaded file"), T("Close")))
                     Process.Start("explorer.exe", $"/select,\"{file}\"");
             }
@@ -339,34 +346,7 @@ namespace PeripeteiaModManager
             if (!skinsWait || wardrobe == null || toldAboutWardrobe) return;
             toldAboutWardrobe = true;
             if (AskWindow.Ask(this, T("The skins need a mod"), T("The skins are installed, but only the mod Marie's Wardrobe can show them, and you don't have it yet."), T("Get it on ModDB"), T("Not now")))
-                await OpenPage(wardrobe.Page, wardrobe);
-        }
-
-        /// <summary>What the player should know before this file goes into the game.</summary>
-        List<string> Doubts(Package package, List<Mod> present, ListedMod wanted, string file)
-        {
-            var doubts = new List<string>();
-            foreach (var mod in package.Mods)
-            {
-                var have = present.Where(mod.IsCopyOf).OrderByDescending(m => m.On).FirstOrDefault();
-                if (have != null && Versions.Compare(mod.Main.Version, have.Main.Version) < 0)
-                    doubts.Add(T("{0} {1} is older than the {2} you have.", mod.Main.Name, mod.Main.Version, have.Main.Version));
-            }
-            var unknown = package.Mods.Where(m => list.Find(m) == null).Select(m => m.Main.Name).ToList();
-            if (unknown.Count > 0)
-                doubts.Add(T("Not in the mod list: {0}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from.", string.Join(", ", unknown)));
-            if (package.Mods.Count == 0 && package.AddsTo.Count > 0)
-                doubts.Add(T("There is no mod in this file, only files for {0}.", string.Join(", ", package.AddsTo)));
-            if (!string.IsNullOrEmpty(wanted?.Md5) && package.Mods.Any(m => m.Has(wanted.Guid) && Versions.Compare(m.Main.Version, wanted.Version) == 0) && !wanted.Md5.Trim().Equals(Md5(file), StringComparison.OrdinalIgnoreCase))
-                doubts.Add(T("This is not the {0} {1} that was checked for the mod list. Its file was changed.", wanted.Name, wanted.Version));
-            return doubts;
-        }
-
-        static string Md5(string file)
-        {
-            using (var md5 = MD5.Create())
-            using (var stream = File.OpenRead(file))
-                return string.Concat(md5.ComputeHash(stream).Select(b => b.ToString("x2")));
+                await OpenPage(wardrobe);
         }
 
         async Task Change(Func<string> change)
@@ -392,10 +372,10 @@ namespace PeripeteiaModManager
 
         async void Get_Click(object sender, RoutedEventArgs e)
         {
-            if (HaveGame()) await OpenPage(RowOf(sender).Listed.Page, RowOf(sender).Listed);
+            if (HaveGame()) await OpenPage(RowOf(sender).Listed);
         }
 
-        async void Page_Click(object sender, RoutedEventArgs e) => await OpenPage(RowOf(sender).Listed.Page, RowOf(sender).Listed);
+        async void Page_Click(object sender, RoutedEventArgs e) => await OpenPage(RowOf(sender).OnModDB);
 
         async void Switch_Changed(object sender, RoutedEventArgs e)
         {
@@ -511,13 +491,13 @@ namespace PeripeteiaModManager
                 HideProgress();
                 NoticeButton.IsEnabled = true;
             }
-            await InstallFile(file, null, true);
+            await InstallFile(file, page: Web.BepInExPage);
         }
 
         void Cancel_Click(object sender, RoutedEventArgs e)
         {
             loaderDownload?.Cancel();
-            foreach (var download in downloads.Values.ToList()) download.Cancel();
+            foreach (var file in downloads.Values.ToList()) file.Download.Cancel();
         }
 
         void Folder_Click(object sender, RoutedEventArgs e) => ChooseFolder();

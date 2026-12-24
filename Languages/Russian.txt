@@ -31,7 +31,6 @@ Get {0} = Скачать {0}
 {0} on or off = Включить или выключить {0}
 {0} on ModDB = {0} на ModDB
 Another copy, in {0} = Ещё одна копия, в {0}
-Not in the mod list, so there is no way to tell if it's outdated = Нет в списке модов, поэтому неизвестно, устарел ли он
 Outdated = Устарел
 Newer than the mod list ({0}) = Новее, чем в списке модов ({0})
 Up to date = Последняя версия
@@ -69,7 +68,8 @@ The skins are installed, but only the mod Marie's Wardrobe can show them, and yo
 Get it on ModDB = Скачать на ModDB
 Not now = Не сейчас
 {0} {1} is older than the {2} you have. = {0} {1} старее, чем ваша версия {2}.
-Not in the mod list: {0}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from. = Нет в списке модов: {0}. Мод может делать на вашем компьютере всё то же, что и программа, поэтому устанавливайте его, только если доверяете источнику.
+{0} {1} stays, because this file only has the older {2}. = {0} {1} остаётся, потому что в этом файле только более старая версия {2}.
+{0} doesn't seem to be made for Peripeteia, so it probably won't work. = {0}, похоже, сделан не для Peripeteia, поэтому, скорее всего, не будет работать.
 There is no mod in this file, only files for {0}. = В этом файле нет мода, только файлы для {0}.
 This is not the {0} {1} that was checked for the mod list. Its file was changed. = Это не тот {0} {1}, который проверяли для списка модов. Файл изменён.
 That didn't work = Не получилось

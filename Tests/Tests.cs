@@ -65,24 +65,57 @@ namespace PeripeteiaModManager.Tests
         }
 
         /// <summary>A DLL that says it is this mod.</summary>
-        static void Plugin(string relative, string guid, string version, string name = null)
+        /// <param name="kind">The class that it is made from. It tells for which games the mod is.</param>
+        /// <param name="only">The programs in its [BepInProcess] lines.</param>
+        /// <param name="uses">Classes of the game.</param>
+        static void Plugin(string relative, string guid, string version, string name = null, string kind = "BepInEx.Unity.IL2CPP.BasePlugin", string only = "", string uses = "") => Dll(relative, module =>
+        {
+            AssemblyNameReference Library(string its)
+            {
+                var library = module.AssemblyReferences.FirstOrDefault(r => r.Name == its);
+                if (library == null) module.AssemblyReferences.Add(library = new AssemblyNameReference(its, new Version(6, 0)));
+                return library;
+            }
+            TypeReference Class(string full, string library) => new TypeReference(full.Contains(".") ? full.Substring(0, full.LastIndexOf('.')) : "", full.Substring(full.LastIndexOf('.') + 1), module, Library(library));
+            CustomAttribute Line(string attribute, params string[] texts)
+            {
+                var constructor = new MethodReference(".ctor", module.TypeSystem.Void, Class(attribute, "BepInEx.Core")) { HasThis = true };
+                var line = new CustomAttribute(constructor);
+                foreach (var text in texts)
+                {
+                    constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+                    line.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, text));
+                }
+                return line;
+            }
+            string[] Words(string text) => text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+
+            var type = new TypeDefinition("Mod", "Plugin", TypeAttributes.Public | TypeAttributes.Class, Class(kind, kind.Substring(0, kind.LastIndexOf('.'))));
+            type.CustomAttributes.Add(Line("BepInEx.BepInPlugin", guid, name ?? guid, version));
+            foreach (var program in Words(only)) type.CustomAttributes.Add(Line("BepInEx.BepInProcess", program));
+            foreach (var used in Words(uses))
+            {
+                var parts = used.Split('/');        // Door/State is a class inside the class Door
+                var its = Class(parts[0], "Assembly-CSharp");
+                if (parts.Length > 1) its = new TypeReference("", parts[1], module, its.Scope) { DeclaringType = its };
+                type.Fields.Add(new FieldDefinition("a" + type.Fields.Count, FieldAttributes.Private, its));
+            }
+            module.Types.Add(type);
+        });
+
+        /// <summary>The list of the game's classes that BepInEx makes.</summary>
+        static void Classes(params string[] names) => Dll("Peripeteia/BepInEx/interop/Assembly-CSharp.dll", module =>
+        {
+            foreach (var name in names)
+                module.Types.Add(new TypeDefinition(name.Contains(".") ? name.Substring(0, name.LastIndexOf('.')) : "", name.Substring(name.LastIndexOf('.') + 1), TypeAttributes.Public | TypeAttributes.Class, module.TypeSystem.Object));
+        });
+
+        static void Dll(string relative, Action<ModuleDefinition> fill)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(At(relative)));
             using (var assembly = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition(Path.GetFileNameWithoutExtension(relative), new Version(1, 0)), "main", ModuleKind.Dll))
             {
-                var module = assembly.MainModule;
-                var core = new AssemblyNameReference("BepInEx.Core", new Version(6, 0));
-                module.AssemblyReferences.Add(core);
-                var constructor = new MethodReference(".ctor", module.TypeSystem.Void, new TypeReference("BepInEx", "BepInPlugin", module, core)) { HasThis = true };
-                var attribute = new CustomAttribute(constructor);
-                foreach (var text in new[] { guid, name ?? guid, version })
-                {
-                    constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
-                    attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, text));
-                }
-                var type = new TypeDefinition("Mod", "Plugin", TypeAttributes.Public | TypeAttributes.Class, module.TypeSystem.Object);
-                type.CustomAttributes.Add(attribute);
-                module.Types.Add(type);
+                fill(assembly.MainModule);
                 assembly.Write(At(relative));
             }
         }
@@ -109,9 +142,25 @@ namespace PeripeteiaModManager.Tests
             return file;
         }
 
+        /// <summary>The way the window installs a file.</summary>
         static string Install(string file)
         {
-            using (var package = Package.Open(file)) return package.Install(game);
+            using (var package = Package.Open(file))
+            {
+                var stays = package.KeepNewer(Mod.In(game));
+                return string.Join(" ", stays.Prepend(package.Install(game)));
+            }
+        }
+
+        /// <summary>What the window asks before it installs a file.</summary>
+        static string Asked(string file, ListedMod wanted = null)
+        {
+            using (var package = Package.Open(file))
+            {
+                var present = Mod.In(game);
+                package.KeepNewer(present);
+                return string.Join(" ", package.Doubts(present, game.Classes(), wanted, file));
+            }
         }
 
         static void Is(bool ok, string what) { if (!ok) throw new Exception(what); }
@@ -240,6 +289,82 @@ namespace PeripeteiaModManager.Tests
             Is(!Directory.Exists(Path.Combine(Store.Folder, "Work")) || !Directory.EnumerateFileSystemEntries(Path.Combine(Store.Folder, "Work")).Any(), "work folder left behind");
         }
 
+        // ---------------------------------------------------------------- mods for Peripeteia, and others
+
+        static void Test_Mods_for_Peripeteia()
+        {
+            int count = 0;
+            bool Fits(string kind = "BepInEx.Unity.IL2CPP.BasePlugin", string only = "", string uses = "")
+            {
+                var file = $"mods/{++count}.dll";
+                Plugin(file, "a", "1", null, kind, only, uses);
+                return PeripeteiaModManager.Plugin.Read(At(file)).Single().Fits(game.Classes());
+            }
+            Is(Fits(), "an ordinary mod");
+            foreach (var kind in new[] { "BepInEx.BaseUnityPlugin", "BepInEx.Unity.Mono.BaseUnityPlugin", "BepInEx.IL2CPP.BasePlugin", "BepInEx.NET.Common.BasePlugin" })
+                Is(!Fits(kind), $"BepInEx doesn't load this in Peripeteia: {kind}");
+            Is(Fits("Some.Library.ModBase"), "nothing speaks against it");
+            Is(!Fits(only: "OtherGame.exe") && !Fits(only: "OtherGame.exe Peripeteia2.exe"), "only for other games");
+            Is(Fits(only: "Peripeteia.exe") && Fits(only: "peripeteia") && Fits(only: "OtherGame.exe Peripeteia.exe"), "for this one");
+
+            Is(game.Classes() == null && Fits(uses: "PlayerControl"), "nobody knows the game's classes before the first start");
+            Write("Peripeteia/BepInEx/interop/Assembly-CSharp.dll", "x");
+            Is(game.Classes() == null && Fits(uses: "PlayerControl"), "a damaged file");
+            Classes("Shoot", "Door", "Some.Space.Lamp");
+            Same("<Module> Door Shoot Some.Space.Lamp", string.Join(" ", game.Classes().OrderBy(c => c, StringComparer.Ordinal)));
+            Is(Fits() && Fits(uses: "Shoot Door Some.Space.Lamp"), "everything is there");
+            Is(Fits(uses: "Shoot Door Gone Gone2"), "from before a big game update");
+            Is(Fits(uses: "Shoot Shoot/Mode Shoot/State Shoot/Kind"), "classes inside a class");
+            Is(!Fits(uses: "Door PlayerControl ShipStatus") && !Fits(uses: "PlayerControl") && !Fits(uses: "Other.Space.Lamp"), "for another game, even when that one has doors too");
+            Is(!Fits("BepInEx.BaseUnityPlugin", uses: "Shoot Door"), "the classes don't help when BepInEx can't load it");
+        }
+
+        static void Test_Questions()
+        {
+            Classes("Shoot", "Door");
+            Plugin("Peripeteia/BepInEx/plugins/Slide/Slide.dll", "slide", "1.0", "Slide");
+            Plugin("Peripeteia/BepInEx/plugins-off/Somebody/Guns/Guns.dll", "guns", "1.0", "Guns");
+            // no questions: nobody has to know a mod, it only has to be one for Peripeteia
+            Plugin("a/BepInEx/plugins/Unknown/Unknown.dll", "somebody.unknown", "0.3", "Unknown", uses: "Shoot");
+            Plugin("a/BepInEx/plugins/Unknown/Helper.dll", "somebody.helper", "1.0", "Helper");
+            Write("a/BepInEx/plugins/Unknown/library.dll", "x");
+            Same("", Asked(Zip("a")));
+            Plugin("b/Slide.dll", "slide", "1.0", "Slide");
+            Same("", Asked(Zip("b")));
+            Plugin("c/BepInEx/plugins/Slide/Slide.dll", "slide", "0.9", "Slide");
+            Plugin("c/BepInEx/plugins/New/New.dll", "new", "1.0", "New");
+            Same("", Asked(Zip("c")));                                          // the newer Slide stays, the window says so
+            Write("d/BepInEx/plugins/slide/Languages/Greek.txt", "x");
+            Write("d/BepInEx/plugins/Somebody/Guns/ak.txt", "x");
+            Same("", Asked(Zip("d")));                                          // both are there
+            MakeSkin("e/Red", "Red");
+            Same("", Asked(Zip("e")));
+            Plugin("e2/BepInEx/plugins/New/New.dll", "new", "1.0", "New");
+            Write("e2/BepInEx/plugins/Missing/x.txt", "x");
+            Same("", Asked(Zip("e2")));                                         // files that go along with a mod
+            Loader("f/");
+            Same("", Asked(Zip("f")));
+
+            Plugin("g/BepInEx/plugins/Other/Other.dll", "other", "1.0", "Other", "BepInEx.BaseUnityPlugin");
+            Plugin("g/BepInEx/plugins/Good/Good.dll", "good", "1.0", "Good");
+            Same("Other doesn't seem to be made for Peripeteia, so it probably won't work.", Asked(Zip("g")));
+            Plugin("h/Among.dll", "among", "1.0", "Among", uses: "PlayerControl");
+            Same("Among doesn't seem to be made for Peripeteia, so it probably won't work.", Asked(Zip("h")));
+            Plugin("i/BepInEx/plugins/Slide/Slide.dll", "slide", "0.9", "Slide");
+            Same("Slide 0.9 is older than the 1.0 you have.", Asked(Zip("i")));
+            Write("j/BepInEx/plugins/Slide/x.txt", "x");
+            Write("j/BepInEx/plugins/Missing/x.txt", "x");
+            Same("There is no mod in this file, only files for Missing.", Asked(Zip("j")));
+
+            var wanted = new ListedMod { Name = "Slide Addon", Guid = "slide", Version = "1.0", Md5 = "0123" };
+            Same("This is not the Slide Addon 1.0 that was checked for the mod list. Its file was changed.", Asked(At("b.zip"), wanted));
+            wanted.Version = "1.1";
+            Same("", Asked(At("b.zip"), wanted));                               // the list doesn't know this version
+            wanted.Version = "1.0";
+            using (var md5 = System.Security.Cryptography.MD5.Create()) wanted.Md5 = " " + BitConverter.ToString(md5.ComputeHash(File.ReadAllBytes(At("b.zip")))).Replace("-", "");
+            Same("", Asked(At("b.zip"), wanted));
+        }
+
         // ---------------------------------------------------------------- updating
 
         static void Test_Update_keeps_the_players_files()
@@ -287,6 +412,123 @@ namespace PeripeteiaModManager.Tests
             Install(Zip("new"));
             Same("w 0.2 off, w 1.1 on", Installed());
             Same("in-use/W-0.1.dll in-use/W-0.2.dll", Files("BepInEx/plugins-off"));
+        }
+
+        // ---------------------------------------------------------------- several mods in one file, and older versions
+
+        static void Test_Pack_keeps_newer_mods()
+        {
+            Plugin("Peripeteia/BepInEx/plugins/DodgeMod/DodgeMod.dll", "dodge", "1.2.0", "Dodge");
+            Write("Peripeteia/BepInEx/plugins/DodgeMod/README.txt", "of 1.2.0");
+            Plugin("Peripeteia/BepInEx/plugins/SlidingMod/SlidingMod.dll", "slide", "1.0", "Sliding");
+            var mine = File.ReadAllBytes(InGame("BepInEx/plugins/DodgeMod/DodgeMod.dll"));
+            Plugin("new/BepInEx/plugins/DodgeMod/DodgeMod.dll", "Dodge", "1.1.0", "Dodge");     // a GUID counts in capitals and in small letters
+            Write("new/BepInEx/plugins/DodgeMod/README.txt", "of 1.1.0");
+            Write("new/BepInEx/plugins/DodgeMod/old.txt", "x");
+            Plugin("new/BepInEx/plugins/SlidingMod/SlidingMod.dll", "slide", "1.1", "Sliding");
+            Plugin("new/BepInEx/plugins/Versus/Versus.dll", "versus", "1.2.5", "Versus");
+            Write("new/README.txt", "of the pack");
+            Same("Sliding 1.1 is installed (it was 1.0). Versus 1.2.5 is installed. Dodge 1.2.0 stays, because this file only has the older 1.1.0.", Install(Zip("new")));
+            Same("dodge 1.2.0 on, slide 1.1 on, versus 1.2.5 on", Installed());
+            Same("DodgeMod/DodgeMod.dll DodgeMod/README.txt SlidingMod/SlidingMod.dll Versus/Versus.dll", Files("BepInEx/plugins"));
+            Is(mine.SequenceEqual(File.ReadAllBytes(InGame("BepInEx/plugins/DodgeMod/DodgeMod.dll"))), "the newer DLL was changed");
+            Same("of 1.2.0", File.ReadAllText(InGame("BepInEx/plugins/DodgeMod/README.txt")));
+
+            // once more, now the rest is there in the same version
+            Same("Sliding 1.1 is installed. Versus 1.2.5 is installed. Dodge 1.2.0 stays, because this file only has the older 1.1.0.", Install(At("new.zip")));
+            // only one mod is left over: the readme of the pack isn't its readme
+            Plugin("Peripeteia/BepInEx/plugins/Versus/Versus.dll", "versus", "1.3", "Versus");
+            Same("Sliding 1.1 is installed. Dodge 1.2.0 stays, because this file only has the older 1.1.0. Versus 1.3 stays, because this file only has the older 1.2.5.", Install(At("new.zip")));
+            Same("SlidingMod.dll", Files("BepInEx/plugins/SlidingMod"));
+        }
+
+        static void Test_Pack_with_all_mods_in_one_folder()
+        {
+            Plugin("Peripeteia/BepInEx/plugins/DodgeMod/DodgeMod.dll", "dodge", "1.2.0", "Dodge");
+            Write("Peripeteia/BepInEx/plugins/DodgeMod/README.txt", "of Dodge");
+            Plugin("a/BepInEx/plugins/Versus/DodgeMod.dll", "dodge", "1.1.0", "Dodge");
+            Plugin("a/BepInEx/plugins/Versus/SlidingMod.dll", "slide", "1.1", "Sliding");
+            Plugin("a/BepInEx/plugins/Versus/Versus.dll", "versus", "1.2.5", "Versus");
+            Write("a/BepInEx/plugins/Versus/arena.png", "x");
+            using (var package = Package.Open(Zip("a"))) Same("Dodge 1.1.0, Sliding 1.1, Versus 1.2.5", package.Contents);
+            Same("Versus 1.2.5 is installed. Dodge 1.2.0 stays, because this file only has the older 1.1.0.", Install(At("a.zip")));
+            Same("DodgeMod/DodgeMod.dll DodgeMod/README.txt Versus/SlidingMod.dll Versus/Versus.dll Versus/arena.png", Files("BepInEx/plugins"));
+
+            // no folders at all, so the first DLL gives the folder its name. That must not be the folder of the player's Dodge.
+            FileSwap.DeleteFolder(InGame("BepInEx/plugins/Versus"));
+            Plugin("b/DodgeMod.dll", "dodge", "1.1.0", "Dodge");
+            Plugin("b/Versus.dll", "versus", "1.2.5", "Versus");
+            Write("b/README.txt", "of the pack");
+            Same("Versus 1.2.5 is installed. Dodge 1.2.0 stays, because this file only has the older 1.1.0.", Install(Zip("b")));
+            Same("DodgeMod/DodgeMod.dll DodgeMod/README.txt Versus/README.txt Versus/Versus.dll", Files("BepInEx/plugins"));
+            Same("of Dodge", File.ReadAllText(InGame("BepInEx/plugins/DodgeMod/README.txt")));
+
+            // all of them loose in "plugins", from a folder with write-protected files
+            FileSwap.DeleteFolder(InGame("BepInEx/plugins/Versus"));
+            Plugin("c/BepInEx/plugins/DodgeMod.dll", "dodge", "1.1.0", "Dodge");
+            Plugin("c/BepInEx/plugins/Versus.dll", "versus", "1.2.5", "Versus");
+            foreach (var file in Directory.GetFiles(At("c"), "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.ReadOnly);
+            Same("Versus 1.2.5 is installed. Dodge 1.2.0 stays, because this file only has the older 1.1.0.", Install(At("c")));
+            Same("DodgeMod/DodgeMod.dll DodgeMod/README.txt Versus.dll", Files("BepInEx/plugins"));
+            foreach (var file in Directory.GetFiles(At("c"), "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+
+            // the same Dodge as the player's: Versus is new, it doesn't replace "1.1.0"
+            Plugin("Peripeteia/BepInEx/plugins/DodgeMod/DodgeMod.dll", "dodge", "1.1.0", "Dodge");
+            Same("Versus 1.2.5 is installed.", Install(Zip("d".Also(_ => { Plugin("d/BepInEx/plugins/V/DodgeMod.dll", "dodge", "1.1.0", "Dodge"); Plugin("d/BepInEx/plugins/V/Versus2.dll", "versus2", "1.2.5", "Versus"); }))));
+        }
+
+        static void Test_Older_versions_on_purpose()
+        {
+            // nothing but older mods in the file: the window asks, and then they are installed
+            Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "a", "2.0");
+            Plugin("Peripeteia/BepInEx/plugins/B/B.dll", "b", "2.0");
+            Plugin("one/BepInEx/plugins/A/A.dll", "a", "1.0");
+            using (var package = Package.Open(Zip("one")))
+            {
+                Same("0", package.KeepNewer(Mod.In(game)).Count.ToString());
+                Same("a 2.0", string.Join(", ", package.Mods.SelectMany(m => m.Plugins).Select(p => p.NewerIn(Mod.In(game))).Select(p => $"{p.Guid} {p.Version}")));     // what the question says
+            }
+            Same("a 1.0 is installed (it was 2.0).", Install(At("one.zip")));
+            Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "a", "2.0");
+            Plugin("all/BepInEx/plugins/A/A.dll", "a", "1.0");
+            Plugin("all/BepInEx/plugins/B/B.dll", "b", "1.0");
+            Write("all/BepInEx/plugins/C/data.txt", "x");
+            Same("a 1.0 is installed (it was 2.0). b 1.0 is installed (it was 2.0). New files for C are installed.", Install(Zip("all")));
+        }
+
+        static void Test_Pack_and_mods_that_are_off()
+        {
+            Plugin("Peripeteia/BepInEx/plugins-off/A/A.dll", "a", "2.0");           // newer, but switched off
+            Plugin("Peripeteia/BepInEx/plugins/B/B.dll", "b", "1.0");               // the one the game loads is older than the one in the file
+            Plugin("Peripeteia/BepInEx/plugins-off/in-use/B-3.dll", "b", "3.0");
+            Plugin("Peripeteia/BepInEx/plugins/C/C.dll", "c", "1.0");               // two copies are on: the game loads the newer one
+            Plugin("Peripeteia/BepInEx/plugins/C new/C.dll", "c", "3.0");
+            foreach (var name in new[] { "a", "b", "c" }) Plugin($"new/BepInEx/plugins/{name.ToUpper()}/{name.ToUpper()}.dll", name, "1.5");
+            Same("b 1.5 is installed (it was 1.0). a 2.0 stays, because this file only has the older 1.5. c 3.0 stays, because this file only has the older 1.5.", Install(Zip("new")));
+            Same("a 2.0 off, b 1.5 on, b 3.0 off, c 1.0 on, c 3.0 on", Installed());
+        }
+
+        static void Test_Pack_with_an_older_wardrobe_and_skins()
+        {
+            Loader();
+            Write("Peripeteia/BepInEx/interop/Assembly-CSharp.dll", "x");
+            Write("Peripeteia/doorstop_config.ini", "the player's");
+            Wardrobe();
+            Loader("new/");
+            Plugin("new/BepInEx/plugins/MariesWardrobe/MariesWardrobe.dll", Skin.Wardrobe, "1.0.6", "Marie's Wardrobe");
+            MakeSkin("new/BepInEx/plugins/MariesWardrobe/Skins/Red", "Red");
+            Same("The skin Red is installed. Press L in the game for the skin menu. Marie's Wardrobe 1.0.7 stays, because this file only has the older 1.0.6.", Install(Zip("new")));
+            Same("MariesWardrobe.dll Skins/Red/model.glb Skins/Red/skin.txt", Files("BepInEx/plugins/MariesWardrobe"));
+            Same(Skin.Wardrobe + " 1.0.7 on", Installed());
+            Same("the player's", File.ReadAllText(InGame("doorstop_config.ini")));      // BepInEx was there, so it isn't installed again
+
+            Loader("skins/");
+            MakeSkin("skins/Blue", "Blue");
+            Same("The skin Blue is installed. Press L in the game for the skin menu.", Install(Zip("skins")));
+            Same("the player's", File.ReadAllText(InGame("doorstop_config.ini")));
+            Loader("bep/");
+            Is(Install(Zip("bep")).StartsWith("BepInEx is installed."), "a file with nothing but BepInEx installs it again");
+            Same("ini", File.ReadAllText(InGame("doorstop_config.ini")));
         }
 
         static void Test_Failed_update_changes_nothing()
@@ -452,12 +694,12 @@ namespace PeripeteiaModManager.Tests
             Same("mine.png red-v3.glb skin.txt", Files("BepInEx/plugins/MariesWardrobe/Skins/Red"));
         }
 
-        static void Test_Skins_are_no_way_around_the_questions()
+        static void Test_Programs_in_skins()
         {
             Wardrobe();
             MakeSkin("a/Red", "Red");
             Plugin("a/Red/evil.dll", "evil", "1");
-            using (var package = Package.Open(Zip("a"))) Same("evil", string.Join(" ", package.Mods.Select(m => m.Main.Guid)));      // unknown, so the player is asked
+            using (var package = Package.Open(Zip("a"))) Same("evil 1, the skin Red", package.Contents);        // a mod is a mod, it doesn't hide in the skin
             MakeSkin("b/BepInEx/plugins/MariesWardrobe/Skins/Blue", "Blue");
             Write("b/BepInEx/plugins/MariesWardrobe/Skins/Blue/library.dll", "x");
             Write("b/BepInEx/plugins/MariesWardrobe/Skins/Blue/run.exe", "x");
@@ -909,26 +1151,148 @@ namespace PeripeteiaModManager.Tests
             Is(Broken(() => Pictures.Get(address + "2").Wait()), "a new picture without internet");
         }
 
+        const string AddonPage = "https://www.moddb.com/games/peripeteia/addons/", AddonPicture = "https://media.moddb.com/cache/images/downloads/1/";
+
+        /// <summary>What the manager reads from a page, see KnownAddons.Script.</summary>
+        static string Seen(string name, string page, string picture) => $"{{\"name\":\"{name}\",\"page\":\"{page}\",\"picture\":\"{picture}\"}}";
+
+        static KnownAddons Knowing(params string[] seen)
+        {
+            File.Delete(Path.Combine(Store.Folder, "addons.json"));
+            var addons = KnownAddons.Load();
+            addons.LearnPage("[" + string.Join(",", seen) + "]");
+            return addons;
+        }
+
         static void Test_The_feed()
         {
-            string Item(string name, string page, string picture) => $"<item><title>{name}</title><link>https://www.moddb.com/games/peripeteia/addons/{page}</link>"
+            string Item(string name, string page, string picture) => $"<item><title>{name}</title><link>{AddonPage}{page}</link>"
                 + (picture == null ? "" : $"<enclosure url=\"{picture}\" length=\"0\" type=\"image/gif\" />") + "</item>";
-            const string images = "https://media.moddb.com/cache/images/downloads/1/";
-            var text = "<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>Addon files RSS feed &#45; Peripeteia - ModDB</title>"
-                + Item("Marie&#039;s Wardrobe", "maries-wardrobe", images + "2/thumb_620x2000/mw.png") + Item("GUN PACK", "gun-pack", images + "3/other_size/g.gif")
-                + Item("Elsewhere", "elsewhere", "https://evil.example/x.gif") + Item("Without", "without", null) + "</channel></rss>";
-            var feed = Feed.Parse(text);
-            Same(images + "2/crop_120x90/mw.png", feed.Picture("https://www.moddb.com/games/peripeteia/addons/maries-wardrobe", "another name"));
-            Same(images + "3/other_size/g.gif", feed.Picture(null, "Gun Pack"));                // not in the mod list, but the same name
-            Is(feed.Picture("https://www.moddb.com/games/peripeteia/addons/x", "GUN PACK") == null, "the page counts, not the name");
-            Is(feed.Picture(null, "Elsewhere") == null && feed.Picture(null, "Without") == null && feed.Picture(null, null) == null, "no picture");
+            Action<Stream> Feed(params string[] items) => Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>Addon files RSS feed &#45; Peripeteia - ModDB</title>"
+                + string.Concat(items) + "</channel></rss>"));
+            var saved = Path.Combine(Store.Folder, "addons.json");
+            void Load() => KnownAddons.Load().LoadFeed().Wait();                              // everything as after a new start
+            string Picture(string page, string name = null) => KnownAddons.Load().Picture(page == null ? null : AddonPage + page, null, name);
+            void Later(double hours)
+            {
+                string text = File.ReadAllText(saved), later = Regex.Replace(text, @"(?<=""feedLoaded"": )\d+", m => (long.Parse(m.Value) - TimeSpan.FromHours(hours).Ticks).ToString());
+                Is(later != text, "there is no time in the file");
+                File.WriteAllText(saved, later);
+            }
 
-            Feed.Address = Serve(Answer("200 OK", System.Text.Encoding.UTF8.GetBytes(text)), Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE html><title>Just a moment...")));
-            Is(Feed.Local().Picture(null, "GUN PACK") == null, "nothing saved yet");
-            Is(Feed.Download().Result.Picture(null, "GUN PACK") != null && Feed.Local().Picture(null, "GUN PACK") != null, "downloaded and saved");
-            Is(Feed.Download().Result == null && asked.Count == 1, "asked again too early");
-            File.SetLastWriteTime(Path.Combine(Store.Folder, "addons.xml"), DateTime.Now.AddHours(-4));
-            Is(Feed.Download().Result == null && asked.Count == 2 && Feed.Local().Picture(null, "GUN PACK") != null, "a web page instead of the feed");
+            var newest = Feed(Item("New", "new", AddonPicture + "4/thumb_620x2000/n.png"), Item("GUN PACK", "gun-pack", AddonPicture + "3/thumb_620x2000/better.gif"));
+            KnownAddons.Feed = Serve(
+                Feed(Item("Marie&#039;s Wardrobe", "maries-wardrobe", AddonPicture + "2/thumb_620x2000/mw.png"), Item("GUN PACK", "gun-pack", AddonPicture + "3/other_size/g.gif"),
+                    Item("Elsewhere", "elsewhere", "https://evil.example/downloads/x.gif"), Item("Without", "without", null)),
+                Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE html><title>Just a moment...")),
+                newest, newest, Answer("503 Service Unavailable"));
+            Knowing();
+            Is(Picture(null, "GUN PACK") == null, "nothing known yet");
+            Load();
+            Same(AddonPicture + "2/crop_120x90/mw.png", Picture("maries-wardrobe"));
+            Same(AddonPicture + "2/crop_120x90/mw.png", Picture(null, "Marie's Wardrobe"));
+            Same(AddonPicture + "3/other_size/g.gif", Picture("gun-pack", "another name"));
+            Is(Picture("x", "GUN PACK") == null, "the page counts, not the name");
+            Is(Picture("elsewhere") == null && Picture("without") == null && Picture(null, "Without") == null && Picture(null, null) == null, "no picture");
+
+            Later(2.9);
+            Load();
+            Same("1 questions", asked.Count + " questions");                                // three hours have to pass
+            Later(0.2);
+            Load();
+            Is(asked.Count == 2 && Picture("gun-pack") != null, "a web page instead of the feed");
+            Load();
+            Same("3 questions", asked.Count + " questions");
+            Same(AddonPicture + "3/crop_120x90/better.gif", Picture("gun-pack"));
+            Is(Picture("new") != null && Picture("maries-wardrobe") != null, "an addon stays known when it's no longer one of the ten newest");
+            Later(4);
+            Load();
+            Load();
+            Same("4 questions", asked.Count + " questions");                                // the three hours also count when nothing was new
+            Later(4);
+            Load();                                                                         // ModDB has a problem
+            Load();                                                                         // no internet
+            Is(Picture("new") != null, "should have kept them");
+            Later(-100);
+            KnownAddons.Feed = Serve(newest);
+            Load();
+            Same("1 questions", asked.Count + " questions");                                // the clock was wrong
+            File.WriteAllText(saved, "{\"addons\": [");
+            Is(Picture("new") == null, "a damaged file");
+        }
+
+        static void Test_Addons_on_a_page()
+        {
+            const string logo = "https://media.moddb.com/images/games/1/75/74795/PeriScreenLogo.png";
+            var addons = Knowing();
+            // the list: the last one is what the page itself is about, and a list isn't about an addon
+            string list = "[" + string.Join(",", Seen("Dodge Addon", AddonPage + "dodge-addon", AddonPicture + "323/322814/crop_120x90/d.gif"),
+                Seen("Old one", AddonPage + "old-one", AddonPicture + "1/1/crop_120x90/o.png"), Seen("Addons - Peripeteia", ModDB.Addons, logo), "{}") + "]";
+            Is(addons.LearnPage(list), "news");
+            Is(!addons.LearnPage(list) && !addons.LearnPage("[{}]") && !addons.LearnPage("[]") && !addons.LearnPage("null"), "nothing new");
+            Is(addons.Picture(ModDB.Addons, null, null) == null, "a game's logo is no mod's picture");
+            Same(AddonPicture + "1/1/crop_120x90/o.png", KnownAddons.Load().Picture(null, null, "OldOne"));
+
+            // an addon's own page: the author has changed the picture
+            Is(addons.LearnPage("[" + Seen("Dodge Addon - Peripeteia", AddonPage + "dodge-addon", "https://media.moddb.com/images/downloads/1/323/322814/new.gif") + "]"), "a new picture is news");
+            foreach (var known in new[] { addons, KnownAddons.Load() })
+                foreach (var page in new[] { "dodge-addon", "Dodge-Addon/", "dodge-addon?x=1#downloadsform" })
+                    Same(AddonPicture + "323/322814/crop_120x90/new.gif", known.Picture(AddonPage + page, null, null));
+            Same(AddonPicture + "323/322814/crop_120x90/new.gif", addons.Picture(null, null, "Dodge"));
+            Same(AddonPage + "dodge-addon", addons.Find(null, null, "Dodge").Page);                  // for the button "ModDB page"
+            Is(addons.Picture("https://evil.example/games/peripeteia/addons/dodge-addon", null, "Dodge") == null, "another web site");
+            Is(addons.LearnPage("[" + Seen("Evade Addon", AddonPage + "dodge-addon", AddonPicture + "323/322814/crop_120x90/new.gif") + "]")
+               && addons.Picture(null, null, "Evade") != null && addons.Picture(null, null, "Dodge") == null, "it has another name now");
+        }
+
+        static void Test_Addon_names()
+        {
+            foreach (var pair in new[] { "Localization Framework=Peripeteia Localization Framework", "Dodge=Dodge Addon", "SlidingMod=Sliding Addon", "Peripeteia Versus=PERIPETEIA VERSUS",
+                "Marie's Wardrobe=Maries Wardrobe", "PT-BR=Peripeteia PT BR Mod", "PeripeteiaCheatMenu=Peripeteia Cheat Menu addon - Peripeteia", "\u65e5\u672c\u8a9e=\u65e5\u672c\u8a9e Mod",
+                "Gun!=Gun Animator", "Overhaul!=Gunplay Overhaul", "Model Replacer!=el Replacer", "Peripeteia Mod!=Peripeteia Addon", "!=Peripeteia", "-!=-" })
+            {
+                bool same = !pair.Contains("!=");
+                var names = pair.Split(new[] { same ? "=" : "!=" }, StringSplitOptions.None);
+                Is(Knowing(Seen(names[1], AddonPage + "x", AddonPicture + "1/x.png")).Picture(null, null, names[0]) != null == same, pair);
+            }
+            var addons = Knowing(Seen("Cheat Menu", AddonPage + "a", AddonPicture + "1/a.png"), Seen("Peripeteia Cheat Menu", AddonPage + "b", AddonPicture + "2/b.png"),
+                Seen("Night Vision", "https://www.moddb.com/games/another/addons/night-vision", AddonPicture + "3/c.png"));
+            Same(AddonPicture + "1/crop_120x90/a.png", addons.Picture(null, null, "cheat menu"));
+            Is(addons.Picture(null, null, "CheatMenu") == null, "could be both, so rather none");
+            Is(addons.Picture(null, null, "Night Vision") == null, "an addon for another game");
+        }
+
+        static void Test_Addon_that_a_mod_came_from()
+        {
+            string Small(string name) => $"{AddonPicture}{name.Length}/crop_120x90/{name}.png";
+            string Page(string name) => Seen(name, AddonPage + name, $"https://media.moddb.com/images/downloads/1/{name.Length}/{name}.png");
+            Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "Some.Body.A", "1.0", "Strange name");
+            Plugin("Peripeteia/BepInEx/plugins/B/B.dll", "somebody.b", "1.0", "Dodge");
+            Plugin("Peripeteia/BepInEx/plugins/C/C.dll", "somebody.c", "1.0", "Helper");
+            Mod[] These(string guids) => Mod.In(game).Where(m => guids.Split(' ').Any(m.Has)).ToArray();
+            string Shown(KnownAddons known) => string.Join(" ", Mod.In(game).OrderBy(m => m.Main.Guid).Select(m => known.Picture(null, m.Main.Guid, m.Main.Name) is string p ? Path.GetFileNameWithoutExtension(p) : "-"));
+            var addons = Knowing(Page("dodge"), Page("first"), Page("pack"), Page("other"));
+            Same("- dodge -", Shown(addons));
+
+            addons.Installed(These("somebody.b"), null, false);                     // the player's own file
+            addons.Installed(These("somebody.b"), AddonPage + "never-seen", false);
+            Same("- dodge -", Shown(addons));
+            addons.Installed(These("some.body.a"), AddonPage + "first?x=1", false);
+            addons.Installed(These("some.body.a"), null, false);                    // once more, this time by hand
+            Same("first dodge -", Shown(addons));
+            addons.Installed(These("some.body.a somebody.b somebody.c"), AddonPage + "pack", true);     // only for the one without a picture
+            Same("first dodge pack", Shown(addons));
+            Same("first dodge pack", Shown(KnownAddons.Load()));                    // after a new start
+            addons.Installed(These("somebody.b"), AddonPage + "other", false);      // not the Dodge that everyone knows
+            Same("first other pack", Shown(addons));
+            addons.Installed(These("somebody.b"), AddonPage + "first", false);      // and then another one
+            addons.Installed(These("somebody.b"), AddonPage + "other", false);
+            Same("first other pack", Shown(KnownAddons.Load()));
+
+            Same(Small("first"), addons.Picture(null, "SOME.BODY.A", "Strange name"));
+            Same(Small("dodge"), addons.Picture(AddonPage + "dodge", "somebody.b", "Dodge"));       // the mod list knows better
+            addons.LearnPage("[" + Seen("first", AddonPage + "first", AddonPicture + "5/crop_120x90/new.png") + "]");
+            Same("new other pack", Shown(KnownAddons.Load()));
         }
 
         // ---------------------------------------------------------------- versions and the list
@@ -1057,5 +1421,6 @@ namespace PeripeteiaModManager.Tests
         }
 
         static T Also<T>(this T value, Action<T> action) { action(value); return value; }
+        static string Picture(this KnownAddons addons, string page, string guid, string name) => addons.Find(page, guid, name)?.Picture;
     }
 }

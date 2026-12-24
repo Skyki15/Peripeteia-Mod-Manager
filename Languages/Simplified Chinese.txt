@@ -31,7 +31,6 @@ Get {0} = 获取 {0}
 {0} on or off = 开启或关闭 {0}
 {0} on ModDB = ModDB 上的 {0}
 Another copy, in {0} = 另一个副本，位于 {0}
-Not in the mod list, so there is no way to tell if it's outdated = 不在模组列表中，无法判断是否过期
 Outdated = 已过期
 Newer than the mod list ({0}) = 比模组列表中的版本（{0}）更新
 Up to date = 已是最新
@@ -69,7 +68,8 @@ The skins are installed, but only the mod Marie's Wardrobe can show them, and yo
 Get it on ModDB = 去 ModDB 获取
 Not now = 以后再说
 {0} {1} is older than the {2} you have. = {0} {1} 比你现有的 {2} 更旧。
-Not in the mod list: {0}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from. = 不在模组列表中：{0}。模组能在你的电脑上做任何程序能做的事，只有信任来源时才安装。
+{0} {1} stays, because this file only has the older {2}. = {0} {1} 保持不变，因为这个文件里只有更旧的 {2}。
+{0} doesn't seem to be made for Peripeteia, so it probably won't work. = {0} 似乎不是为 Peripeteia 制作的，很可能无法使用。
 There is no mod in this file, only files for {0}. = 这个文件里没有模组，只有用于 {0} 的文件。
 This is not the {0} {1} that was checked for the mod list. Its file was changed. = 这不是模组列表检查过的 {0} {1}。文件已被改动。
 That didn't work = 操作失败

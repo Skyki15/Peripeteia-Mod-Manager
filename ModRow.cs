@@ -46,7 +46,7 @@ namespace PeripeteiaModManager
         public string RemoveName => T("Remove {0}", Title);
     }
 
-    /// <summary>One line in the list: an installed mod, a mod from the mod list, or both.</summary>
+    /// <summary>One line in the list: an installed mod, a mod from the mod list, or both. An installed one doesn't have to be in the mod list.</summary>
     sealed class ModRow : INotifyPropertyChanged
     {
         public static string Updates => T("Updates");
@@ -64,8 +64,24 @@ namespace PeripeteiaModManager
         public Brush StatusColor { get; }
 
         readonly string letters;
+        readonly bool second;
+        Addon addon;
         Picture picture;
         public event PropertyChangedEventHandler PropertyChanged;
+        /// <summary>What ModDB shows about the mod. null as long as the manager hasn't seen it there.</summary>
+        public Addon Addon
+        {
+            get => addon;
+            set
+            {
+                addon = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PageVisible)));
+            }
+        }
+        /// <summary>The one in the mod list is only for an addon that the manager hasn't seen on ModDB yet.</summary>
+        public string PictureAddress => addon?.Picture ?? Listed?.Picture;
+        /// <summary>The mod with its page on ModDB, for a mod outside of the mod list as well. null when it has none.</summary>
+        public ListedMod OnModDB => Listed ?? (addon == null || second ? null : new ListedMod { Name = Title, Guid = Mod.Main.Guid, Page = addon.Page });
         /// <summary>Comes later than the rest, because it may have to be downloaded. Until then the mod's initials are shown.</summary>
         public Picture Picture
         {
@@ -84,7 +100,7 @@ namespace PeripeteiaModManager
         public string GetText => HasUpdate ? T("Update to {0}", Listed.Version) : T("Get");
         public Visibility GetVisible => Show(Mod == null || HasUpdate);
         public Visibility ModVisible => Show(Mod != null);
-        public Visibility PageVisible => Show(Listed != null);
+        public Visibility PageVisible => Show(OnModDB != null);
         public Visibility AboutVisible => Show(About != "");
         public Visibility StatusVisible => Show(Status != "");
 
@@ -101,6 +117,7 @@ namespace PeripeteiaModManager
         public ModRow(Mod mod, ListedMod listed, string gameUpdate, bool second)
         {
             Mod = mod;
+            this.second = second;
             Listed = second ? null : listed;
             Title = listed?.Name ?? (mod.Main.Name != "" ? mod.Main.Name : Path.GetFileNameWithoutExtension(mod.Path));
             var version = mod?.Main.Version ?? listed.Version;
@@ -115,8 +132,7 @@ namespace PeripeteiaModManager
             bool untested = Listed != null && !string.IsNullOrEmpty(Listed.WorksWith) && !string.IsNullOrEmpty(gameUpdate)
                             && !string.Equals(Listed.WorksWith, gameUpdate, StringComparison.OrdinalIgnoreCase);
             Status = second ? T("Another copy, in {0}", (mod.On ? "plugins\\" : "plugins-off\\") + mod.Relative)
-                : mod == null ? ""
-                : Listed == null ? T("Not in the mod list, so there is no way to tell if it's outdated")
+                : mod == null || Listed == null ? ""
                 : HasUpdate ? T("Outdated")
                 : age > 0 ? T("Newer than the mod list ({0})", Listed.Version)
                 : T("Up to date");

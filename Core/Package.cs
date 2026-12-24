@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using static PeripeteiaModManager.Texts;
 
@@ -38,7 +39,7 @@ namespace PeripeteiaModManager
 
         /// <summary>What is in the file, for the player.</summary>
         public string Contents => string.Join(", ", (HasLoader ? new[] { "BepInEx" } : new string[0])
-            .Concat(Mods.Select(m => $"{m.Main.Name} {m.Main.Version}"))
+            .Concat(Mods.SelectMany(m => m.Plugins).Select(p => $"{p.Name} {p.Version}"))
             .Concat(Skins.Count > 3 ? new[] { T("{0} skins", Skins.Count) } : Skins.Select(s => T("the skin {0}", s.Name)))
             .Concat(AddsTo.Select(a => T("files for {0}", a))));
 
@@ -181,6 +182,7 @@ namespace PeripeteiaModManager
 
             var plugins = Path.Combine(ModTree, "BepInEx", "plugins");
             Mods = Mod.In(plugins, true);
+            if (Mods.Count != 1) texts.Clear();     // whose would they be?
             AddsTo = !Directory.Exists(plugins) ? new List<string>() :
                 Directory.GetDirectories(plugins).Where(d => !Mods.Any(m => (m.Path + "\\").StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase))).Select(Path.GetFileName).ToList();
             if (Mods.Count == 0 && AddsTo.Count == 0 && Skins.Count == 0 && !HasLoader)
@@ -189,7 +191,7 @@ namespace PeripeteiaModManager
 
         /// <summary>
         /// Takes the skins out of the list. Wherever they are in the file, a skin is a folder with a skin.txt in it.
-        /// Only pictures, models and texts are taken over. A DLL stays in the list, so that the player is asked about it.
+        /// Only pictures, models and texts are taken over. A DLL stays in the list, because it's a mod and not a part of the skin.
         /// </summary>
         void TakeSkins(List<string> files)
         {
@@ -297,6 +299,66 @@ namespace PeripeteiaModManager
         // ---------------------------------------------------------------- installing
 
         /// <summary>
+        /// In a file with several mods the player's newer ones win: the older ones are taken out, and only the rest gets installed.
+        /// A file with nothing but older mods stays as it is. Who opens one wants the old version back, and is asked first.
+        /// </summary>
+        /// <param name="present">The mods in the game folder.</param>
+        /// <returns>A sentence for each mod that was taken out, for the player.</returns>
+        public List<string> KeepNewer(List<Mod> present)
+        {
+            var stays = new List<string>();
+            var dlls = Mods.SelectMany(m => m.Plugins).GroupBy(p => p.File).ToList();       // several mods can share a folder
+            var older = dlls.Where(d => d.All(p => p.NewerIn(present) != null)).ToList();
+            if (older.Count == dlls.Count && Skins.Count == 0) return stays;
+
+            foreach (var dll in older)
+            {
+                Plugin plugin = dll.First(), mine = plugin.NewerIn(present);
+                FileSwap.Delete(dll.Key);
+                stays.Add(T("{0} {1} stays, because this file only has the older {2}.", mine.Name, mine.Version, plugin.Version));
+                Store.Log($"Left out {plugin.Name} {plugin.Version}, because {mine.Version} is there");
+            }
+            string NameOf(string dll) => Path.GetFileNameWithoutExtension(dll);
+            foreach (var mod in Mods.Where(m => m.IsFolder))
+            {
+                var rest = mod.Plugins.FirstOrDefault(p => File.Exists(p.File));
+                if (rest == null) FileSwap.DeleteFolder(mod.Path);
+                // a folder that is named after a mod that was taken out would get mixed up with the player's own one
+                else if (older.Any(d => NameOf(d.Key).Equals(Path.GetFileName(mod.Path), StringComparison.OrdinalIgnoreCase)))
+                    Directory.Move(mod.Path, Path.Combine(Path.GetDirectoryName(mod.Path), NameOf(rest.File)));
+            }
+            Mods = Mod.In(Path.Combine(ModTree, "BepInEx", "plugins"), true);
+            return stays;
+        }
+
+        /// <summary>What the player should know before this goes into the game. Normally nothing: any mod for Peripeteia will do, whoever made it.</summary>
+        /// <param name="present">The mods in the game folder.</param>
+        /// <param name="classes">The game's own ones, see <see cref="Game.Classes"/>.</param>
+        /// <param name="wanted">The mod whose page the file came from, or null.</param>
+        public List<string> Doubts(List<Mod> present, HashSet<string> classes, ListedMod wanted, string file)
+        {
+            var doubts = new List<string>();
+            foreach (var plugin in Mods.SelectMany(m => m.Plugins))     // several mods can share a folder
+            {
+                var mine = plugin.NewerIn(present);
+                if (mine != null) doubts.Add(T("{0} {1} is older than the {2} you have.", plugin.Name, plugin.Version, mine.Version));
+                if (!plugin.Fits(classes)) doubts.Add(T("{0} doesn't seem to be made for Peripeteia, so it probably won't work.", plugin.Name));
+            }
+            var missing = AddsTo.Where(a => !present.Any(m => m.Relative.Split('\\')[0].Equals(a, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (Mods.Count == 0 && missing.Count > 0) doubts.Add(T("There is no mod in this file, only files for {0}.", string.Join(", ", missing)));
+            if (!string.IsNullOrEmpty(wanted?.Md5) && Mods.Any(m => m.Has(wanted.Guid) && Versions.Compare(m.Main.Version, wanted.Version) == 0) && !wanted.Md5.Trim().Equals(Md5(file), StringComparison.OrdinalIgnoreCase))
+                doubts.Add(T("This is not the {0} {1} that was checked for the mod list. Its file was changed.", wanted.Name, wanted.Version));
+            return doubts;
+        }
+
+        static string Md5(string file)
+        {
+            using (var md5 = MD5.Create())
+            using (var stream = File.OpenRead(file))
+                return string.Concat(md5.ComputeHash(stream).Select(b => b.ToString("x2")));
+        }
+
+        /// <summary>
         /// Copies everything into the game folder. A mod that is already there is updated where it is, on or off;
         /// files the player added to its folder and all settings stay. If anything fails, everything is put back.
         /// </summary>
@@ -311,7 +373,8 @@ namespace PeripeteiaModManager
 
             using (var swap = new FileSwap(Path.Combine(game.BepInEx, "mod-manager-undo")))
             {
-                if (HasLoader && (Mods.Count == 0 || state == Loader.Missing || state == Loader.Wrong))
+                bool only = Mods.Count == 0 && Skins.Count == 0 && AddsTo.Count == 0;       // then the player wants to install it again
+                if (HasLoader && (only || state == Loader.Missing || state == Loader.Wrong))
                 {
                     if (state == Loader.Wrong) swap.TakeAway(Path.Combine(game.BepInEx, "core"));
                     foreach (var file in FilesIn(LoaderTree)) swap.Put(file, Path.Combine(game.Folder, file.Substring(LoaderTree.Length + 1)));
@@ -341,14 +404,14 @@ namespace PeripeteiaModManager
                         written.Add(target);
                         placed.Add(file);
                     }
-                    if (mod.IsFolder && Mods.Count == 1)
+                    if (mod.IsFolder)
                         foreach (var text in texts) swap.Put(text, Path.Combine(home, Path.GetFileName(text)));
                     // the old DLL, when the new one has another name or place
                     if (old != null)
                         foreach (var dll in old.Plugins.Where(p => mod.Has(p.Guid)).Select(p => p.File).Distinct().Where(f => !written.Contains(f)))
                             swap.TakeAway(dll);
 
-                    string name = mod.Main.Name, version = mod.Main.Version, before = old?.Plugins.First(p => mod.Has(p.Guid)).Version;
+                    string name = mod.Main.Name, version = mod.Main.Version, before = old?.Plugins.FirstOrDefault(p => p.Guid.Equals(mod.Main.Guid, StringComparison.OrdinalIgnoreCase))?.Version;
                     bool other = before != null && before != version, off = old != null && !old.On;
                     done.Add(other ? off ? T("{0} {1} is installed (it was {2}), still switched off.", name, version, before) : T("{0} {1} is installed (it was {2}).", name, version, before)
                         : off ? T("{0} {1} is installed, still switched off.", name, version) : T("{0} {1} is installed.", name, version));
@@ -488,7 +551,7 @@ namespace PeripeteiaModManager
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Store.Log("Tidying up: " + e.Message); }
         }
 
-        static void Delete(string file)
+        public static void Delete(string file)
         {
             File.SetAttributes(file, FileAttributes.Normal);    // a write-protected file can't be deleted
             File.Delete(file);

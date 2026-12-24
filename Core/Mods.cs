@@ -13,6 +13,34 @@ namespace PeripeteiaModManager
     sealed class Plugin
     {
         public string File, Guid, Name, Version;
+        bool loads;                                     // BepInEx would load it in Peripeteia
+        List<string> needs = new List<string>();        // the classes of its game that it uses
+
+        /// <summary>
+        /// Is it a mod for Peripeteia? Its file tells: BepInEx has to be able to load it, and the game has to have the classes that it uses.
+        /// A few may be missing, because game updates change them. A mod for another game lacks nearly all of them.
+        /// </summary>
+        /// <param name="classes">Those of the game, see <see cref="Game.Classes"/>. null when nobody knows them yet.</param>
+        public bool Fits(HashSet<string> classes) => loads && (classes == null || needs.Count(classes.Contains) * 2 >= needs.Count);
+
+        /// <summary>The rules of BepInEx itself: the class has to be one for games like this, and a [BepInProcess] line names the only game it is for.</summary>
+        static bool Loads(TypeDefinition type)
+        {
+            var kind = type.BaseType?.FullName ?? "";       // when it isn't from BepInEx, but for example from a library, nothing speaks against it
+            var games = type.CustomAttributes.Where(a => a.AttributeType.FullName == "BepInEx.BepInProcess" && a.ConstructorArguments.Count == 1)
+                .Select(a => (a.ConstructorArguments[0].Value as string ?? "").Replace(".exe", "")).ToList();
+            return (kind == "BepInEx.Unity.IL2CPP.BasePlugin" || !kind.StartsWith("BepInEx."))
+                   && (games.Count == 0 || games.Contains("Peripeteia", StringComparer.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The player's own copy of this plugin, if that one is newer. Of several copies BepInEx loads the newest that is switched on.</summary>
+        public Plugin NewerIn(IEnumerable<Mod> mods)
+        {
+            var mine = mods.SelectMany(m => m.Plugins, (mod, plugin) => new { mod.On, plugin })
+                .Where(c => c.plugin.Guid.Equals(Guid, StringComparison.OrdinalIgnoreCase)).OrderByDescending(c => c.On)
+                .ThenByDescending(c => c.plugin.Version, Comparer<string>.Create(Versions.Compare)).FirstOrDefault()?.plugin;
+            return mine != null && Versions.Compare(Version, mine.Version) < 0 ? mine : null;
+        }
 
         static readonly ConcurrentDictionary<string, KeyValuePair<string, List<Plugin>>> known =
             new ConcurrentDictionary<string, KeyValuePair<string, List<Plugin>>>(StringComparer.OrdinalIgnoreCase);
@@ -28,6 +56,7 @@ namespace PeripeteiaModManager
             try
             {
                 using (var module = ModuleDefinition.ReadModule(file, new ReaderParameters { InMemory = true }))
+                {
                     foreach (var type in module.Types)
                         foreach (var attribute in type.CustomAttributes)
                             if (attribute.AttributeType.FullName == "BepInEx.BepInPlugin" && attribute.ConstructorArguments.Count >= 3)
@@ -36,8 +65,15 @@ namespace PeripeteiaModManager
                                     File = file,
                                     Guid = attribute.ConstructorArguments[0].Value as string ?? "",
                                     Name = attribute.ConstructorArguments[1].Value as string ?? "",
-                                    Version = attribute.ConstructorArguments[2].Value as string ?? ""
+                                    Version = attribute.ConstructorArguments[2].Value as string ?? "",
+                                    loads = Loads(type)
                                 });
+                    if (plugins.Count > 0)
+                    {
+                        var needs = module.GetTypeReferences().Where(t => !t.IsNested && t.Scope.Name == "Assembly-CSharp").Select(t => t.FullName).ToList();
+                        plugins.ForEach(p => p.needs = needs);
+                    }
+                }
             }
             catch (BadImageFormatException) { }     // not .NET, so not a mod
             catch (Exception e) { Store.Log($"Reading {file}: {e.GetType().Name}, {e.Message}"); }     // damaged or scrambled

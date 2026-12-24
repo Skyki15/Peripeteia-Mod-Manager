@@ -31,7 +31,6 @@ Get {0} = {0}を入手
 {0} on or off = {0}のオン/オフ
 {0} on ModDB = ModDBの{0}
 Another copy, in {0} = もう1つのコピー（{0}）
-Not in the mod list, so there is no way to tell if it's outdated = MODリストにないため、古いかどうかわかりません
 Outdated = 古いバージョン
 Newer than the mod list ({0}) = MODリストの{0}より新しいバージョン
 Up to date = 最新
@@ -69,7 +68,8 @@ The skins are installed, but only the mod Marie's Wardrobe can show them, and yo
 Get it on ModDB = ModDBで入手
 Not now = 今はしない
 {0} {1} is older than the {2} you have. = {0} {1}は、今入っている{2}より古いバージョンです。
-Not in the mod list: {0}. A mod can do everything a program can do on your PC, so only install it if you trust where it comes from. = MODリストにありません：{0}。MODは、PC上でプログラムと同じことが何でもできます。入手元を信頼できる場合だけインストールしてください。
+{0} {1} stays, because this file only has the older {2}. = このファイルには古い{2}しか入っていないため、{0} {1}をそのまま残します。
+{0} doesn't seem to be made for Peripeteia, so it probably won't work. = {0}はPeripeteia用に作られたMODではないようなので、おそらく動作しません。
 There is no mod in this file, only files for {0}. = このファイルにMODはなく、{0}用のファイルだけが入っています。
 This is not the {0} {1} that was checked for the mod list. Its file was changed. = これはMODリスト用に確認された{0} {1}ではありません。ファイルが変更されています。
 That didn't work = うまくいきませんでした
