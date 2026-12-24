@@ -10,6 +10,7 @@ namespace PeripeteiaModManager
     {
         /// <summary>The guid of Marie's Wardrobe.</summary>
         public const string Wardrobe = "community.peripeteia.characterskinchanger";
+        public const string WardrobePage = ModDB.Addons + "/maries-wardrobe";
 
         public string Folder, Name, Author;
 

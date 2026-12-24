@@ -32,6 +32,8 @@ namespace PeripeteiaModManager
         public List<Mod> Mods { get; private set; }
         /// <summary>The skins for Marie's Wardrobe in the file.</summary>
         public List<Skin> Skins { get; } = new List<Skin>();
+        /// <summary>Where the skins are in the game, after they were installed.</summary>
+        public List<string> SkinFolders { get; } = new List<string>();
         /// <summary>The file has the right BepInEx in it.</summary>
         public bool HasLoader { get; private set; }
         /// <summary>Folders in "plugins" that get files although no mod for them is in this file.</summary>
@@ -70,6 +72,9 @@ namespace PeripeteiaModManager
             }
         }
 
+        /// <summary>When the file came to this PC (UTC). What is in it can't be newer.</summary>
+        DateTime since;
+
         Package() { }
 
         /// <param name="path">A .zip, .7z or .rar, or a folder that was unpacked by hand.</param>
@@ -78,6 +83,7 @@ namespace PeripeteiaModManager
             var package = new Package();
             try
             {
+                package.since = Mod.Arrival(path);
                 Directory.CreateDirectory(package.Raw);
                 package.Unpack(path);
                 package.Sort();
@@ -163,6 +169,8 @@ namespace PeripeteiaModManager
         {
             var files = Directory.GetFiles(Raw, "*", SearchOption.AllDirectories).Select(f => f.Substring(Raw.Length + 1).Replace('\\', '/')).ToList();
             if (files.Count == 0) throw new UserError("This file is empty.");
+            if (files.Any(f => Path.GetFileName(f).Equals("PeripeteiaModManager.exe", StringComparison.OrdinalIgnoreCase)))
+                throw new UserError("This is the manager itself, not a mod. To update it, close the manager, unpack this file and start the new one.");
             TakeSkins(files);
 
             // The usual way: a BepInEx folder that goes into the game folder, perhaps inside another folder.
@@ -334,8 +342,7 @@ namespace PeripeteiaModManager
         /// <summary>What the player should know before this goes into the game. Normally nothing: any mod for Peripeteia will do, whoever made it.</summary>
         /// <param name="present">The mods in the game folder.</param>
         /// <param name="classes">The game's own ones, see <see cref="Game.Classes"/>.</param>
-        /// <param name="wanted">The mod whose page the file came from, or null.</param>
-        public List<string> Doubts(List<Mod> present, HashSet<string> classes, ListedMod wanted, string file)
+        public List<string> Doubts(List<Mod> present, HashSet<string> classes)
         {
             var doubts = new List<string>();
             foreach (var plugin in Mods.SelectMany(m => m.Plugins))     // several mods can share a folder
@@ -346,12 +353,11 @@ namespace PeripeteiaModManager
             }
             var missing = AddsTo.Where(a => !present.Any(m => m.Relative.Split('\\')[0].Equals(a, StringComparison.OrdinalIgnoreCase))).ToList();
             if (Mods.Count == 0 && missing.Count > 0) doubts.Add(T("There is no mod in this file, only files for {0}.", string.Join(", ", missing)));
-            if (!string.IsNullOrEmpty(wanted?.Md5) && Mods.Any(m => m.Has(wanted.Guid) && Versions.Compare(m.Main.Version, wanted.Version) == 0) && !wanted.Md5.Trim().Equals(Md5(file), StringComparison.OrdinalIgnoreCase))
-                doubts.Add(T("This is not the {0} {1} that was checked for the mod list. Its file was changed.", wanted.Name, wanted.Version));
             return doubts;
         }
 
-        static string Md5(string file)
+        /// <summary>The MD5 of a file, the way ModDB writes it. It tells whether two files are the same.</summary>
+        public static string Md5(string file)
         {
             using (var md5 = MD5.Create())
             using (var stream = File.OpenRead(file))
@@ -371,7 +377,7 @@ namespace PeripeteiaModManager
             var present = Mod.In(game);
             List<string> done = new List<string>(), log = new List<string>();       // for the player, and in English
 
-            using (var swap = new FileSwap(Path.Combine(game.BepInEx, "mod-manager-undo")))
+            using (var swap = new FileSwap(Path.Combine(game.BepInEx, "mod-manager-undo"), since))
             {
                 bool only = Mods.Count == 0 && Skins.Count == 0 && AddsTo.Count == 0;       // then the player wants to install it again
                 if (HasLoader && (only || state == Loader.Missing || state == Loader.Wrong))
@@ -451,6 +457,7 @@ namespace PeripeteiaModManager
             foreach (var skin in Skins)
             {
                 var folder = PlaceFor(skin, home);
+                SkinFolders.Add(folder);
                 var files = FilesIn(skin.Folder).ToDictionary(f => f, f => folder + f.Substring(skin.Folder.Length));
                 if (files.All(f => File.Exists(f.Value) && File.ReadAllBytes(f.Key).SequenceEqual(File.ReadAllBytes(f.Value))))
                 {
@@ -501,14 +508,17 @@ namespace PeripeteiaModManager
     sealed class FileSwap : IDisposable
     {
         readonly string backup;
+        readonly DateTime since;
         readonly Stack<Action> undo = new Stack<Action>();
         int count;
         bool keep;
 
         /// <param name="backup">Where old files wait. Must be on the same drive as the files.</param>
-        public FileSwap(string backup)
+        /// <param name="since">How old the new files are at least (UTC).</param>
+        public FileSwap(string backup, DateTime since)
         {
             this.backup = backup;
+            this.since = since;
             if (Directory.Exists(backup)) DeleteFolder(backup);
             MakeFolder(backup);
         }
@@ -520,6 +530,9 @@ namespace PeripeteiaModManager
             MakeFolder(Path.GetDirectoryName(target));
             undo.Push(() => { if (File.Exists(target)) Delete(target); });
             File.Copy(source, target);
+            // Windows would give it the time of the file that had this name just before. This one shows whether ModDB has changed the mod since then
+            try { File.SetCreationTimeUtc(target, since); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }     // for example a write-protected file
         }
 
         /// <summary>Removes a file or folder.</summary>

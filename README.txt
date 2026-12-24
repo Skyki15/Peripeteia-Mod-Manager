@@ -49,8 +49,9 @@ WHAT IT DOES ONLINE says where it is).
       WINEDLLOVERRIDES="winhttp=n,b" %command%
   When the manager has installed BepInEx, it shows a button that copies this.
 - ModDB opens in your own browser, and the manager waits for the file in
-  your downloads folder. The mod you clicked "Get" or "Update" for is
-  installed right away. For any other mod or skin the manager asks first.
+  your downloads folder. It asks before it installs a file that it isn't
+  sure about.
+- Because of that, the manager can't check for updates on Linux.
 - "Start game" starts Peripeteia through your Linux Steam. Steam has to be
   open for that.
 - Unpack .7z and .rar files first, then drag the unpacked folder into the
@@ -61,9 +62,16 @@ WHAT IT DOES ONLINE says where it is).
 MODS
 ----
 - "Start game" starts Peripeteia through Steam, like Steam's own Play button.
-- Updates are at the top. "Update" opens the mod's ModDB page.
-- When a mod's line doesn't say whether it's up to date, click "ModDB page"
-  to see if there is a newer version.
+- "Check for updates" opens ModDB's list of Peripeteia addons in the ModDB
+  tab. The manager reads there which mods were updated after you installed
+  them, and comes back to your mods. The updates are at the top then, and
+  "Update" opens the mod's ModDB page.
+- ModDB's list has no versions, only the day of the last update. The manager
+  knows the version once you have opened the mod's page in the ModDB tab.
+  Sometimes the author only changed the description. Then it tells you that
+  you already have the newest version.
+- If the manager can't tell when you installed a mod, it only shows you the
+  day of the mod's last update on ModDB.
 - On ModDB, scroll down and click the red "Download Now" button. The other
   "Download" buttons on the page are ads.
 - "Open game folder" at the bottom shows the game's files. A click on the
@@ -71,8 +79,6 @@ MODS
 - The switch turns a mod on or off without deleting it. A mod that is off
   waits in BepInEx\plugins-off.
 - "Remove" puts the mod into the Recycle Bin. Its settings stay.
-- "Not tested with the ... update" means that nobody has checked the mod
-  with the newest version of the game yet. It may still work.
 - The pictures are the mods' icons from ModDB. Where there is none, you see
   the mod's initials.
 
@@ -119,11 +125,14 @@ GOOD TO KNOW
 
 WHAT IT DOES ONLINE
 -------------------
-At every start it reads the mod list from GitHub. The mods' summaries and
-icons come from ModDB, about 13 MB the first time. After that they stay on
-your PC, and the manager only loads new and changed ones. It gets BepInEx
+At most every three hours it loads ModDB's feed of the ten newest Peripeteia
+addons, and it loads the icons of the addons in its list. It gets BepInEx
 from builds.bepinex.dev. The manager itself sends nothing about you or your
 mods.
+Everything else it knows about addons is from the pages that you open in the
+ModDB tab. It reads them, but it never opens one by itself. "Check for
+updates" opens one page, the 30 addons with the latest updates. If an older
+mod has no icon yet, open its page in the ModDB tab once.
 The ModDB tab is a browser window made with Microsoft Edge, so ModDB and its
 ads can see as much there as in any other browser.
 
@@ -138,11 +147,12 @@ Your mods stay installed.
 CHANGELOG
 ---------
 1.1.0
-- The manager recognizes Peripeteia mods by their files and no longer asks
-  about the ones it doesn't know. It asks when a mod seems to be for another
-  game.
-- Mods from ModDB get their picture, their summary and the button "ModDB page"
-  by themselves now, whoever made them.
+- New button "Check for updates". The manager reads on ModDB which of your
+  mods were updated.
+- Every mod is treated the same now, whoever made it: it gets its icon,
+  summary, page and updates from ModDB. There is no mod list any more.
+- The manager recognizes Peripeteia mods by their files and installs any of
+  them. It asks when a mod seems to be for another game.
 - When a file has several mods in it, older ones no longer replace your newer
   versions. The manager installs the rest and tells you what stays.
 - The ModDB tab only takes files from ModDB's own servers, because ads can

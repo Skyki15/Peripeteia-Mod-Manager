@@ -13,6 +13,8 @@ namespace PeripeteiaModManager
     sealed class Plugin
     {
         public string File, Guid, Name, Version;
+        /// <summary>Of the DLL. The version alone doesn't say whether it's the one from ModDB.</summary>
+        public string Md5;
         bool loads;                                     // BepInEx would load it in Peripeteia
         List<string> needs = new List<string>();        // the classes of its game that it uses
 
@@ -48,13 +50,12 @@ namespace PeripeteiaModManager
         /// <summary>The plugins in a DLL, read without running it. Empty when it isn't a mod.</summary>
         public static List<Plugin> Read(string file)
         {
-            var info = new FileInfo(file);
-            var stamp = info.Length + "|" + info.LastWriteTimeUtc.Ticks;
-            if (known.TryGetValue(file, out var old) && old.Key == stamp) return old.Value;
-
+            string md5 = null;
             var plugins = new List<Plugin>();
             try
             {
+                md5 = Package.Md5(file);        // two versions can have the same size, and a .zip can give them the same time
+                if (known.TryGetValue(file, out var old) && old.Key == md5) return old.Value;
                 using (var module = ModuleDefinition.ReadModule(file, new ReaderParameters { InMemory = true }))
                 {
                     foreach (var type in module.Types)
@@ -66,6 +67,7 @@ namespace PeripeteiaModManager
                                     Guid = attribute.ConstructorArguments[0].Value as string ?? "",
                                     Name = attribute.ConstructorArguments[1].Value as string ?? "",
                                     Version = attribute.ConstructorArguments[2].Value as string ?? "",
+                                    Md5 = md5,
                                     loads = Loads(type)
                                 });
                     if (plugins.Count > 0)
@@ -77,7 +79,7 @@ namespace PeripeteiaModManager
             }
             catch (BadImageFormatException) { }     // not .NET, so not a mod
             catch (Exception e) { Store.Log($"Reading {file}: {e.GetType().Name}, {e.Message}"); }     // damaged or scrambled
-            known[file] = new KeyValuePair<string, List<Plugin>>(stamp, plugins);
+            known[file] = new KeyValuePair<string, List<Plugin>>(md5, plugins);
             return plugins;
         }
     }
@@ -90,6 +92,10 @@ namespace PeripeteiaModManager
         public string Relative;
         public bool IsFolder, On;
         public List<Plugin> Plugins;
+        /// <summary>It came here at this time or later (UTC).</summary>
+        public DateTime Since;
+        /// <summary>It was unpacked, and <see cref="Since"/> says exactly when. Otherwise its DLL was made on this PC, or written over an older one.</summary>
+        public bool Unpacked;
 
         /// <summary>The one that stands for the mod: named like its folder, else the newest.</summary>
         public Plugin Main => Plugins
@@ -124,9 +130,27 @@ namespace PeripeteiaModManager
 
             void Add(string path, bool isFolder, List<Plugin> plugins)
             {
-                if (plugins.Count > 0)
-                    found.Add(new Mod { Path = path, Relative = path.Substring(root.Length).TrimStart('\\'), IsFolder = isFolder, On = on, Plugins = plugins });
+                if (plugins.Count == 0) return;
+                var mod = new Mod { Path = path, Relative = path.Substring(root.Length).TrimStart('\\'), IsFolder = isFolder, On = on, Plugins = plugins };
+                mod.ReadTime();
+                found.Add(mod);
             }
+        }
+
+        public void ReadTime()
+        {
+            Since = Arrival(Main.File);
+            Unpacked = Since - File.GetLastWriteTimeUtc(Main.File) > TimeSpan.FromHours(1);
+        }
+
+        /// <summary>
+        /// When a file or folder came here (UTC). One that was unpacked keeps the time when its author wrote it, but Windows also knows when it was put here.
+        /// And some browsers write a new download over an old one.
+        /// </summary>
+        public static DateTime Arrival(string path)
+        {
+            DateTime here = File.GetCreationTimeUtc(path), written = File.GetLastWriteTimeUtc(path);
+            return here > written ? here : written;
         }
 
         /// <summary>Switches the mod on or off by moving it between "plugins" and "plugins-off".</summary>

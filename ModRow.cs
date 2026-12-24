@@ -32,6 +32,12 @@ namespace PeripeteiaModManager
         public string Text { get; set; }
         public int Count { get; set; }
         public string Note { get; set; }
+        /// <summary>The note is about something that the player should do.</summary>
+        public bool Matters { get; set; } = true;
+        public Brush NoteColor => (Brush)Application.Current.Resources[Matters ? "Amber" : "Dim"];
+        /// <summary>What it says on the button that looks at ModDB, or null when there is none.</summary>
+        public string Button { get; set; }
+        public Visibility ButtonVisible => Button == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>One line in the list for a skin.</summary>
@@ -46,48 +52,30 @@ namespace PeripeteiaModManager
         public string RemoveName => T("Remove {0}", Title);
     }
 
-    /// <summary>One line in the list: an installed mod, a mod from the mod list, or both. An installed one doesn't have to be in the mod list.</summary>
+    /// <summary>One line in the list: an installed mod, or an addon on ModDB that the player can get.</summary>
     sealed class ModRow : INotifyPropertyChanged
     {
         public static string Updates => T("Updates");
         public static string Installed => T("Installed");
         public static string More => T("More mods on ModDB");
 
+        /// <summary>null when it isn't installed.</summary>
         public Mod Mod { get; }
-        public ListedMod Listed { get; }
-        public bool HasUpdate { get; }
+        /// <summary>What ModDB shows about it. null when the manager hasn't seen it there.</summary>
+        public Addon Addon { get; }
+        public Age Age { get; }
+        public bool HasUpdate => Age == Age.Outdated || Age == Age.Changed;
         public string Group { get; }
         public string Title { get; }
         /// <summary>The version, and who made it.</summary>
-        public string Details => version + ((author ?? addon?.Author) is string who ? "  " + T("by {0}", who) : "");
-        /// <summary>The sentence from the mod list, which is short and translated, or else ModDB's summary.</summary>
-        public string About => second ? "" : HasSentence ? T(Listed.About) : addon?.About ?? "";
-        /// <summary>A summary can be long. Two lines of it are as high as the picture.</summary>
-        public double AboutHeight => HasSentence ? double.PositiveInfinity : 37;
-        bool HasSentence => !string.IsNullOrWhiteSpace(Listed?.About);
+        public string Details { get; }
+        public string About => Addon?.About ?? "";
         public string Status { get; }
         public Brush StatusColor { get; }
 
-        readonly string letters, version, author;
-        readonly bool second;
-        Addon addon;
+        readonly string letters, newVersion;
         Picture picture;
         public event PropertyChangedEventHandler PropertyChanged;
-        /// <summary>What ModDB shows about the mod. null as long as the manager hasn't seen it there.</summary>
-        public Addon Addon
-        {
-            get => addon;
-            set
-            {
-                addon = value;
-                foreach (var name in new[] { nameof(Details), nameof(About), nameof(AboutVisible), nameof(PageVisible) })
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
-            }
-        }
-        /// <summary>The one in the mod list is only for an addon that the manager hasn't seen on ModDB yet.</summary>
-        public string PictureAddress => addon?.Picture ?? Listed?.Picture;
-        /// <summary>The mod with its page on ModDB, for a mod outside of the mod list as well. null when it has none.</summary>
-        public ListedMod OnModDB => Listed ?? (addon == null || second ? null : new ListedMod { Name = Title, Guid = Mod.Main.Guid, Page = addon.Page });
         /// <summary>Comes later than the rest, because it may have to be downloaded. Until then the mod's initials are shown.</summary>
         public Picture Picture
         {
@@ -103,50 +91,40 @@ namespace PeripeteiaModManager
 
         public double Strength => Mod == null || Mod.On ? 1 : 0.55;
         public bool IsOn => Mod != null && Mod.On;
-        public string GetText => HasUpdate ? T("Update to {0}", Listed.Version) : T("Get");
+        public string GetText => !HasUpdate ? T("Get") : newVersion == null ? T("Update") : T("Update to {0}", newVersion);
         public Visibility GetVisible => Show(Mod == null || HasUpdate);
         public Visibility ModVisible => Show(Mod != null);
-        public Visibility PageVisible => Show(OnModDB != null);
+        public Visibility PageVisible => Show(Addon != null);
         public Visibility AboutVisible => Show(About != "");
         public Visibility StatusVisible => Show(Status != "");
 
         // for screen readers
-        public string GetName => HasUpdate ? T("Update {0} to {1}", Title, Listed.Version) : T("Get {0}", Title);
+        public string GetName => !HasUpdate ? T("Get {0}", Title) : newVersion == null ? T("Update {0}", Title) : T("Update {0} to {1}", Title, newVersion);
         public string SwitchName => T("{0} on or off", Title);
         public string RemoveName => T("Remove {0}", Title);
         public string PageName => T("{0} on ModDB", Title);
 
         /// <param name="mod">null when it isn't installed.</param>
-        /// <param name="listed">null when it isn't in the mod list.</param>
-        /// <param name="gameUpdate">The newest game update.</param>
+        /// <param name="addon">null when the manager hasn't seen it on ModDB.</param>
         /// <param name="second">Another copy of a mod that is in the list already.</param>
-        public ModRow(Mod mod, ListedMod listed, string gameUpdate, bool second)
+        public ModRow(Mod mod, Addon addon, Age age, bool second = false)
         {
             Mod = mod;
-            this.second = second;
-            Listed = second ? null : listed;
-            Title = listed?.Name ?? (mod.Main.Name != "" ? mod.Main.Name : Path.GetFileNameWithoutExtension(mod.Path));
-            version = mod?.Main.Version ?? listed.Version;
-            author = string.IsNullOrWhiteSpace(listed?.Author) ? null : listed.Author;
-
-            int age = Listed != null && mod != null ? Versions.Compare(mod.Main.Version, Listed.Version) : 0;
-            HasUpdate = age < 0;
+            Addon = addon;
+            Age = age;
+            Title = mod == null ? addon.Name : mod.Main.Name != "" ? mod.Main.Name : Path.GetFileNameWithoutExtension(mod.Path);
+            Details = string.Join("  ", new[] { mod != null ? mod.Main.Version : addon.Read == addon.Changed ? addon.Version : null, addon?.Author == null ? null : T("by {0}", addon.Author) }.Where(t => t != null));
+            newVersion = age != Age.Outdated ? null : mod == null ? addon.Version : addon.NewerThan(mod);
             Group = HasUpdate ? Updates : mod != null ? Installed : More;
-
-            // Only the newest version is known to work or not, and an old one needs its update anyway.
-            bool untested = Listed != null && !string.IsNullOrEmpty(Listed.WorksWith) && !string.IsNullOrEmpty(gameUpdate)
-                            && !string.Equals(Listed.WorksWith, gameUpdate, StringComparison.OrdinalIgnoreCase);
             Status = second ? T("Another copy, in {0}", (mod.On ? "plugins\\" : "plugins-off\\") + mod.Relative)
-                : mod == null || Listed == null ? ""
-                : HasUpdate ? T("Outdated")
-                : age > 0 ? T("Newer than the mod list ({0})", Listed.Version)
-                : T("Up to date");
-            if (untested)
-            {
-                var warning = T("Not tested with the {0} update of the game yet", gameUpdate);
-                Status = Status == "" ? warning : T("{0}. {1}", Status, warning);
-            }
-            StatusColor = (Brush)Application.Current.Resources[HasUpdate || untested ? "Amber" : age == 0 && Listed != null ? "Green" : "Dim"];
+                : age == Age.Outdated ? T("Outdated")
+                : age == Age.Changed ? T("Older than the last update on ModDB ({0})", Day(addon.ChangedTime.Value.ToLocalTime()))
+                : age == Age.Unchanged ? T("No update since you installed it")
+                : age == Age.Current ? T("Up to date")
+                : age == Age.Newer ? T("Newer than on ModDB ({0})", addon.Version)
+                : mod != null && ModDB.IsAddon(addon?.Page) && addon.ChangedTime is DateTime change ? T("Last update on ModDB: {0}", Day(change.ToLocalTime()))
+                : "";
+            StatusColor = (Brush)Application.Current.Resources[HasUpdate ? "Amber" : age == Age.Current || age == Age.Unchanged ? "Green" : "Dim"];
 
             letters = string.Concat(Title.Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries).Where(w => char.IsLetterOrDigit(w[0])).Take(2).Select(w => char.ToUpper(w[0])));
         }

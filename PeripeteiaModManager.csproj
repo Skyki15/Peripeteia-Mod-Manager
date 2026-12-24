@@ -26,7 +26,6 @@
     <Compile Include="*.cs;Core\*.cs" />
     <Resource Include="icon.ico;Languages\*.png" />
     <EmbeddedResource Include="Languages\*.txt" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
-    <None Include="modlist.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -43,7 +42,7 @@
     <ItemGroup>
       <Needed Include="$(OutDir)$(AssemblyName).exe;$(OutDir)$(AssemblyName).exe.config;$(OutDir)Mono.Cecil.dll" />
       <Needed Include="$(OutDir)Microsoft.Web.WebView2.Core.dll;$(OutDir)Microsoft.Web.WebView2.Wpf.dll;$(OutDir)WebView2Loader.dll" />
-      <Needed Include="modlist.json;README.txt" />
+      <Needed Include="README.txt" />
       <License Include="licenses\*.txt" />
     </ItemGroup>
     <Copy SourceFiles="@(Needed)" DestinationFolder="Ready" SkipUnchangedFiles="true" />

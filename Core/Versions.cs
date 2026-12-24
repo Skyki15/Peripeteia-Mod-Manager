@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace PeripeteiaModManager
 {
@@ -19,6 +20,15 @@ namespace PeripeteiaModManager
             // "1.0.0-test" comes before "1.0.0"
             if (restA == "" || restB == "") return (restA == "" ? 1 : 0) - (restB == "" ? 1 : 0);
             return string.Compare(restA, restB, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The version in a name, like 1.2.0 in "Mod-v1.2.0-beta", or null. Three numbers are enough: ModDB puts ".1" behind a name that it has had before.
+        /// </summary>
+        public static string In(string name)
+        {
+            var found = Regex.Match(name ?? "", @"(?<![\d.])\d+(\.\d+){1,2}(?!\d)");
+            return found.Success ? found.Value : null;
         }
 
         static long At(long[] numbers, int i) => i < numbers.Length ? numbers[i] : 0;

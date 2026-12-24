@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace PeripeteiaModManager
 {
-    /// <summary>Direct downloads: the mod list, the pictures and BepInEx. Mods come through the ModDB window instead.</summary>
+    /// <summary>Direct downloads: ModDB's feed, the pictures and BepInEx. Mods come through the ModDB window instead.</summary>
     static class Web
     {
         /// <summary>The BepInEx build the mods are made for, from BepInEx's own server.</summary>

@@ -48,7 +48,7 @@ namespace PeripeteiaModManager
             try
             {
                 if (File.Exists(LogFile) && new FileInfo(LogFile).Length > 500_000) File.Delete(LogFile);
-                File.Delete(Path.Combine(Folder, "addons.xml"));        // from version 1.0.0, now it's addons.json
+                foreach (var old in new[] { "modlist.json", "addons.xml" }) File.Delete(Path.Combine(Folder, old));     // from version 1.0.0
                 foreach (var leftover in new DirectoryInfo(SubFolder("Work")).GetDirectories())
                     if (leftover.CreationTime < DateTime.Now.AddDays(-1)) FileSwap.DeleteFolder(leftover.FullName);
                 foreach (var file in new DirectoryInfo(SubFolder("Downloads")).GetFiles())

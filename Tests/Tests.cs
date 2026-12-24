@@ -153,13 +153,13 @@ namespace PeripeteiaModManager.Tests
         }
 
         /// <summary>What the window asks before it installs a file.</summary>
-        static string Asked(string file, ListedMod wanted = null)
+        static string Asked(string file)
         {
             using (var package = Package.Open(file))
             {
                 var present = Mod.In(game);
                 package.KeepNewer(present);
-                return string.Join(" ", package.Doubts(present, game.Classes(), wanted, file));
+                return string.Join(" ", package.Doubts(present, game.Classes()));
             }
         }
 
@@ -355,14 +355,6 @@ namespace PeripeteiaModManager.Tests
             Write("j/BepInEx/plugins/Slide/x.txt", "x");
             Write("j/BepInEx/plugins/Missing/x.txt", "x");
             Same("There is no mod in this file, only files for Missing.", Asked(Zip("j")));
-
-            var wanted = new ListedMod { Name = "Slide Addon", Guid = "slide", Version = "1.0", Md5 = "0123" };
-            Same("This is not the Slide Addon 1.0 that was checked for the mod list. Its file was changed.", Asked(At("b.zip"), wanted));
-            wanted.Version = "1.1";
-            Same("", Asked(At("b.zip"), wanted));                               // the list doesn't know this version
-            wanted.Version = "1.0";
-            using (var md5 = System.Security.Cryptography.MD5.Create()) wanted.Md5 = " " + BitConverter.ToString(md5.ComputeHash(File.ReadAllBytes(At("b.zip")))).Replace("-", "");
-            Same("", Asked(At("b.zip"), wanted));
         }
 
         // ---------------------------------------------------------------- updating
@@ -856,6 +848,25 @@ namespace PeripeteiaModManager.Tests
             Is(Mod.In(game).Any(m => m.Relative == "Good"), "the good one is gone");
         }
 
+        static void Test_New_version_that_looks_the_same_from_outside()
+        {
+            var file = InGame("BepInEx/plugins/Slide/Slide.dll");
+            var time = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            string Version(string version)
+            {
+                Plugin("Peripeteia/BepInEx/plugins/Slide/Slide.dll", "a", version);
+                File.SetLastWriteTimeUtc(file, time);
+                return $"{Mod.In(game).Single().Main.Version} {new FileInfo(file).Length} {Mod.In(game).Single().Main.Md5 == Package.Md5(file)}";
+            }
+            var before = Version("1.0");
+            Same(before.Replace("1.0", "1.1"), Version("1.1"));
+            Is(before.EndsWith(" True"), before);
+
+            // and one that another program doesn't let go of for a moment
+            using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Is(Mod.In(game).Count == 0, "can't be read now");
+            Same("1.1", Mod.In(game).Single().Main.Version);
+        }
+
         // ---------------------------------------------------------------- downloads
 
         static void Test_Download()
@@ -925,6 +936,9 @@ namespace PeripeteiaModManager.Tests
                 Is(!ModDB.Owns(other) && !ModDB.IsPage(other) && !ModDB.IsWaitingPage(other), $"does not belong to ModDB: {other}");
             Is(ModDB.IsWaitingPage("https://www.moddb.com/addons/start/322756?referer=x"), "waiting page");
             Is(!ModDB.IsWaitingPage(ModDB.Addons + "/x?a=/start/") && !ModDB.IsPage("http://www.moddb.com/"), "no waiting page, no safe page");
+            foreach (var all in new[] { ModDB.Addons, ModDB.Addons + "/", ModDB.Updates, ModDB.Addons + "?sort=name-asc" }) Is(ModDB.IsList(all), all);
+            foreach (var other in new[] { ModDB.Addons + "?filter=t&sort=x", ModDB.Addons + "/page/2", ModDB.Addons + "/x", ModDB.Addons + "x", "https://www.moddb.com/games/other/addons", "https://evil.example/games/peripeteia/addons", null })
+                Is(!ModDB.IsList(other), $"not the list: {other}");
         }
 
         static void Test_New_downloads()
@@ -1151,18 +1165,133 @@ namespace PeripeteiaModManager.Tests
             Is(Broken(() => Pictures.Get(address + "2").Wait()), "a new picture without internet");
         }
 
-        const string AddonPage = "https://www.moddb.com/games/peripeteia/addons/", AddonPicture = "https://media.moddb.com/cache/images/downloads/1/";
+        const string AddonPage = "https://www.moddb.com/games/peripeteia/addons/", AddonPicture = "https://media.moddb.com/cache/images/downloads/1/324/";
 
-        /// <summary>What the manager reads from a page, see KnownAddons.Script.</summary>
-        static string Seen(string name, string page, string picture, string about = null, string author = null) => $"{{\"name\":\"{name}\",\"page\":\"{page}\",\"picture\":\"{picture}\""
-            + (about == null ? "" : $",\"about\":\"{about}\"") + (author == null ? "" : $",\"author\":\"{author}\"") + "}";
-
-        static KnownAddons Knowing(params string[] seen)
+        /// <summary>An addon on the made-up ModDB of these tests.</summary>
+        sealed class Made
         {
-            File.Delete(Path.Combine(Store.Folder, "addons.json"));
-            var addons = KnownAddons.Load();
-            addons.LearnPage("[" + string.Join(",", seen) + "]");
-            return addons;
+            public string Name, File, Md5, About = "It is good.", Author = "Somebody", Added = "2026-12-01T10:00:00+00:00", Changed = "2026-12-01T10:00:00+00:00";
+            public string Page => Name.ToLowerInvariant().Replace(' ', '-').Replace("'", "");
+        }
+
+        static string Html(string text) => System.Net.WebUtility.HtmlEncode(text);
+        static string Cut(string text) => Html(text.Length > 60 ? text.Substring(0, 60) + "..." : text);
+
+        /// <summary>A line in ModDB's list, written the way ModDB does it.</summary>
+        static string ListRow(string page, string name, string changed, string about, string picture = AddonPicture + "1/crop_120x90/x.png") => $@"
+            <div class=""row rowcontent rowcategory125 rowlicence2 rowtimeframe1 clear"">
+                {(picture == null ? "" : $@"<a href=""{page}"" title=""{Html(name)}"" class=""image""><img src=""{picture}"" alt=""{Html(name)}"" /></a>")}
+                <div class=""content"">
+                    <h4><a href=""{page}"">{Html(name)}</a></h4>
+                    <span class=""date"">
+                        <time datetime=""{changed}"">5hours ago</time>            </span>
+                    <span class=""subheading"">
+                        GUI              </span>
+                    {(about == null ? "" : $"<p>{Cut(about)}</p>")}            <p class=""filtersearch"" style=""display: none;"">{Html(name.ToLowerInvariant())} gui</p>
+                </div>
+            </div>";
+
+        const string GameBox = @"<div class=""normalbox menubox"" id=""gamesinfo""><span class=""heading"">Profile</span><h5>Creator</h5> <span class=""summary""><a href=""/company/x"">Somebody else</a></span></div>";
+
+        static string ListPage(IEnumerable<Made> addons) => "<!DOCTYPE html><html><head><meta property=\"og:title\" content=\"Addons - Peripeteia\" /><meta property=\"og:url\" content=\"" + ModDB.Addons + "\" /></head><body>"
+            + string.Concat(addons.Select(a => ListRow("/games/peripeteia/addons/" + a.Page, a.Name, a.Changed, a.About))) + GameBox;
+
+        static string OwnPage(Made a, string more = "") => $@"<!DOCTYPE html><html><head>
+            <meta property=""og:title"" content=""{Html(a.Name)} addon"" />
+            <meta property=""og:type"" content=""article"" />
+            <meta property=""og:image"" content=""https://media.moddb.com/images/downloads/1/324/1/x.png"" />
+            <meta property=""og:description"" content=""{Cut(a.About)}"" />
+            <meta property=""og:url"" content=""{AddonPage}{a.Page}"" /></head><body>
+            <span class=""heading"">Something else</span>
+            <p id=""downloadsummary"">{Html(a.About)}{more}</p><div id=""downloaddescription""><h5>Filename</h5> <span class=""summary"">what the author writes.zip</span></div>
+            <div class=""normalbox menubox"" id=""downloadsinfo"">
+                <span class=""options""><a href=""/games/peripeteia/addons/add/#downloadsform"" title=""Add addon"">Add addon</a></span>
+                <span class=""heading"">{Html(a.Name)}</span>
+                <div class=""row clear""><h5>Location</h5>
+                    <span class=""summary""><a href=""/games"">Games</a> : <a href=""/games/peripeteia"">Peripeteia</a></span></div>
+                {(a.File == null ? "" : $@"<div class=""row clear""><h5>Filename</h5>
+                    <span class=""summary"">
+                        {Html(a.File)}                      </span></div>")}
+                <div class=""row clear""><h5>Uploader</h5>
+                    <span class=""summary"">
+                        <a href=""/members/x"">{Html(a.Author)}</a>                      </span></div>
+                <div class=""row clear""><h5>Added</h5>
+                    <span class=""summary"">
+                        <time datetime=""{a.Added}"">Nov 23rd, 2026</time>                       </span></div>
+                {(a.Changed.Substring(0, 10) == a.Added.Substring(0, 10) ? "" : $@"<div class=""row clear""><h5>Updated</h5>
+                    <span class=""summary"">
+                        <time datetime=""{a.Changed}"">Dec 22nd, 2026</time>                     </span></div>")}
+                <div class=""row clear""><h5>MD5 Hash</h5>
+                    <span class=""summary"">
+                        {a.Md5}                     </span></div>
+            </div>" + GameBox;
+
+        static Made Now(string name, string file = null, string md5 = null) => new Made { Name = name, File = file ?? name.Replace(' ', '_') + ".zip", Md5 = md5 ?? "md5 of " + name.ToLowerInvariant() };
+
+        static string SavedAddons => Path.Combine(Store.Folder, "addons.json");
+
+        /// <summary>A manager that hasn't seen anything of ModDB.</summary>
+        static KnownAddons New()
+        {
+            File.Delete(SavedAddons);
+            return KnownAddons.Load();
+        }
+
+        /// <summary>The player clicks "Check for updates".</summary>
+        /// <param name="all">Everything that ModDB has.</param>
+        static void Look(KnownAddons addons, params Made[] all) => Is(addons.LearnPage(ModDB.Updates, ListPage(all)), "that was the list");
+
+        /// <summary>The player opens the addon's own page.</summary>
+        static void Open(KnownAddons addons, Made addon) => Is(!addons.LearnPage(AddonPage + addon.Page, OwnPage(addon)), "that was not the list");
+
+        /// <summary>A manager that has read all these pages.</summary>
+        static KnownAddons Knowing(params Made[] addons)
+        {
+            var known = New();
+            foreach (var addon in addons) Open(known, addon);
+            return known;
+        }
+
+        /// <summary>An installed mod that is only on paper.</summary>
+        /// <param name="unpacked">The day when that was. null when nobody knows how it came here.</param>
+        static Mod Have(string name, string version = "1.0", string guid = null, string dll = "dll", string file = "x.dll", string unpacked = null) =>
+            new Mod
+            {
+                Path = @"C:\" + file, Relative = file, On = true, Unpacked = unpacked != null, Since = unpacked == null ? default : DateTime.Parse(unpacked),
+                Plugins = new List<Plugin> { new Plugin { File = @"C:\" + file, Guid = guid ?? "its." + name, Name = name, Version = version, Md5 = dll } }
+            };
+
+        static void Test_Pages_of_ModDB()
+        {
+            string rows = ListRow("/games/peripeteia/addons/maries-wardrobe", "Marie's \"Wardrobe\" & more", "2026-12-20T09:31:28+00:00", " Change Marie's\n outfit <now>. ")
+                + ListRow("https://www.moddb.com/games/peripeteia/addons/plain", "Plain", "2026-12-19T00:00:00+00:00", null, null)
+                + ListRow("/games/peripeteia/news/news", "News", "2026-12-19T00:00:00+00:00", "x", "https://media.moddb.com/images/articles/1/2/x.png")
+                + ListRow("/games/another-game/addons/other", "Other", "2026-12-19T00:00:00+00:00", "x")
+                + ListRow("https://evil.example/games/peripeteia/addons/evil", "Evil", "2026-12-19T00:00:00+00:00", "x");
+            // a browser writes a page down a little different from how it came
+            foreach (var html in new[] { rows, rows.Replace(" />", ">").Replace("&#39;", "'") })
+            {
+                var list = ModDB.List(html);
+                Same("Marie's \"Wardrobe\" & more|Plain", string.Join("|", list.Select(a => a.Name)));
+                Same($"{AddonPage}maries-wardrobe {AddonPage}plain", string.Join(" ", list.Select(a => a.Page)));
+                Same("Change Marie's outfit <now>.", list[0].About);
+                Same(AddonPicture + "1/crop_120x90/x.png", list[0].Picture);
+                Same("2026-12-20T09:31:28+00:00", list[0].Changed);
+                Is(list[1].About == null && list[1].Picture == null && list[0].File == null, "should have left it out");
+                Is(ModDB.Own(html) == null, "a list isn't about one addon");
+            }
+
+            var made = new Made { Name = "Marie's Wardrobe", File = "Mod & more-1.0.zip", Md5 = "ABC1", About = "Change Marie's outfit in the game and wear what other players have made. It is all quite easy.", Author = "Some One", Changed = "2026-12-05T10:00:00+00:00" };
+            foreach (var html in new[] { OwnPage(made), OwnPage(made, " <a href=\"#\" class=\"more\">Read more</a>").Replace(" />", ">") })
+            {
+                var own = ModDB.Own(html);
+                Same($"Marie's Wardrobe|{AddonPage}maries-wardrobe|https://media.moddb.com/images/downloads/1/324/1/x.png|{made.About}", string.Join("|", own.Name, own.Page, own.Picture, own.About));
+                Same("Mod & more-1.0.zip|abc1|Some One|2026-12-05T10:00:00+00:00", string.Join("|", own.File, own.Md5, own.Author, own.Changed));
+                Is(ModDB.List(html).Count == 0, "an addon's page isn't a list");
+            }
+            made.Changed = "2026-12-01T18:00:00+00:00";
+            Same(made.Added, ModDB.Own(OwnPage(made)).Changed);                             // on its first day there is no line about the change
+            Is(ModDB.List("").Count == 0 && ModDB.Own("") == null && ModDB.Own("<div id=\"downloadsinfo\">").File == null, "nothing there");
         }
 
         static void Test_The_feed()
@@ -1171,43 +1300,41 @@ namespace PeripeteiaModManager.Tests
                 + (picture == null ? "" : $"<enclosure url=\"{picture}\" length=\"0\" type=\"image/gif\" /><media:content url=\"{picture}\"><media:title type=\"plain\">{name}</media:title><media:description type=\"plain\">{about}</media:description></media:content>") + "</item>";
             Action<Stream> Feed(params string[] items) => Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel><title>Addon files RSS feed &#45; Peripeteia - ModDB</title>"
                 + string.Concat(items) + "</channel></rss>"));
-            var saved = Path.Combine(Store.Folder, "addons.json");
             void Load() => KnownAddons.Load().LoadFeed().Wait();                              // everything as after a new start
-            string Picture(string page, string name = null) => KnownAddons.Load().Picture(page == null ? null : AddonPage + page, null, name);
+            Addon Known(string page) => KnownAddons.Load().At(AddonPage + page);
             void Later(double hours)
             {
-                string text = File.ReadAllText(saved), later = Regex.Replace(text, @"(?<=""feedTime"": )\d+", m => (long.Parse(m.Value) - TimeSpan.FromHours(hours).Ticks).ToString());
+                string text = File.ReadAllText(SavedAddons), later = Regex.Replace(text, @"(?<=""feedTime"": )\d+", m => (long.Parse(m.Value) - TimeSpan.FromHours(hours).Ticks).ToString());
                 Is(later != text, "there is no time in the file");
-                File.WriteAllText(saved, later);
+                File.WriteAllText(SavedAddons, later);
             }
 
             var newest = Feed(Item("New", "new", AddonPicture + "4/thumb_620x2000/n.png"), Item("GUN PACK", "gun-pack", AddonPicture + "3/thumb_620x2000/better.gif"));
-            KnownAddons.Feed = Serve(
-                Feed(Item("Marie&#039;s Wardrobe", "maries-wardrobe", AddonPicture + "2/thumb_620x2000/mw.png", "Change Marie&#39;s\n outfit &amp; more. "), Item("GUN PACK", "gun-pack", AddonPicture + "3/other_size/g.gif"),
-                    Item("Elsewhere", "elsewhere", "https://evil.example/downloads/x.gif"), Item("Without", "without", null)),
+            ModDB.Feed = Serve(
+                Feed(Item("Marie&#39;s Wardrobe", "maries-wardrobe", AddonPicture + "2/thumb_620x2000/mw.png", "Change Marie&#39;s\n outfit &amp; more. "), Item("GUN PACK", "gun-pack", AddonPicture + "3/thumb_620x2000/g.gif"),
+                    Item("Elsewhere", "elsewhere", "https://evil.example/downloads/x.gif"), Item("Without", "without", null), "<item><title>No page</title></item>", "<item><title></title><link>https://www.moddb.com/x</link></item>"),
                 Answer("200 OK", System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE html><title>Just a moment...")),
                 newest, newest, Answer("503 Service Unavailable"));
-            Knowing();
-            Is(Picture(null, "GUN PACK") == null, "nothing known yet");
+            New();
             Load();
-            Same(AddonPicture + "2/crop_120x90/mw.png", Picture("maries-wardrobe"));
-            Same(AddonPicture + "2/crop_120x90/mw.png", Picture(null, "Marie's Wardrobe"));
-            Same(AddonPicture + "3/other_size/g.gif", Picture("gun-pack", "another name"));
-            Same("Change Marie's outfit & more.", KnownAddons.Load().Find(null, null, "Marie's Wardrobe").About);
-            Is(KnownAddons.Load().Find(null, null, "GUN PACK").About == null, "has no summary");
-            Is(Picture("x", "GUN PACK") == null, "the page counts, not the name");
-            Is(Picture("elsewhere") == null && Picture("without") == null && Picture(null, "Without") == null && Picture(null, null) == null, "no picture");
+            Same("Marie's Wardrobe|" + AddonPicture + "2/crop_120x90/mw.png|Change Marie's outfit & more.", Known("maries-wardrobe") is var a ? $"{a.Name}|{a.Picture}|{a.About}" : null);
+            Same(AddonPicture + "3/crop_120x90/g.gif", Known("gun-pack").Picture);
+            Is(Known("gun-pack").About == null && Known("elsewhere").Picture == null && Known("without").Picture == null, "nothing there");
+            Same("4 addons", KnownAddons.Load().Addons.Count + " addons");
+            Is(KnownAddons.Load().Looked == null && Known("gun-pack").Changed == null, "the feed says nothing about updates");
+            var mod = Have("Gun Pack", unpacked: "2026-11-01");
+            Is(KnownAddons.Load().Of(mod).AgeOf(mod) == Age.Unknown, "so the manager doesn't say anything about them");
 
             Later(2.9);
             Load();
             Same("1 questions", asked.Count + " questions");                                // three hours have to pass
             Later(0.2);
             Load();
-            Is(asked.Count == 2 && Picture("gun-pack") != null, "a web page instead of the feed");
+            Is(asked.Count == 2 && Known("gun-pack") != null, "a web page instead of the feed");
             Load();
             Same("3 questions", asked.Count + " questions");
-            Same(AddonPicture + "3/crop_120x90/better.gif", Picture("gun-pack"));
-            Is(Picture("new") != null && Picture("maries-wardrobe") != null, "an addon stays known when it's no longer one of the ten newest");
+            Same(AddonPicture + "3/crop_120x90/better.gif", Known("gun-pack").Picture);
+            Is(Known("new") != null && Known("maries-wardrobe").About != null, "an addon stays known when it's no longer one of the ten newest");
             Later(4);
             Load();
             Load();
@@ -1215,121 +1342,535 @@ namespace PeripeteiaModManager.Tests
             Later(4);
             Load();                                                                         // ModDB has a problem
             Load();                                                                         // no internet
-            Is(Picture("new") != null, "should have kept them");
+            Is(Known("new") != null, "should have kept them");
             Later(-100);
-            KnownAddons.Feed = Serve(newest);
+            ModDB.Feed = Serve(newest);
             Load();
             Same("1 questions", asked.Count + " questions");                                // the clock was wrong
-            File.WriteAllText(saved, "{\"addons\": [");
-            Is(Picture("new") == null, "a damaged file");
+            Is(asked[0].Contains("User-Agent: PeripeteiaModManager/"), "asked: " + asked[0]);
         }
 
-        static void Test_Addons_on_a_page()
+        static void Test_Checking_for_updates()
         {
-            const string logo = "https://media.moddb.com/images/games/1/75/74795/PeriScreenLogo.png";
-            var addons = Knowing();
-            // the list: the last one is what the page itself is about, and a list isn't about an addon
-            string list = "[" + string.Join(",", Seen("Dodge Addon", AddonPage + "dodge-addon", AddonPicture + "323/322814/crop_120x90/d.gif"),
-                Seen("Old one", AddonPage + "old-one", AddonPicture + "1/1/crop_120x90/o.png"), Seen("Addons - Peripeteia", ModDB.Addons, logo), "{}") + "]";
-            Is(addons.LearnPage(list), "news");
-            Is(!addons.LearnPage(list) && !addons.LearnPage("[{}]") && !addons.LearnPage("[]") && !addons.LearnPage("null"), "nothing new");
-            Is(addons.Picture(ModDB.Addons, null, null) == null, "a game's logo is no mod's picture");
-            Same(AddonPicture + "1/1/crop_120x90/o.png", KnownAddons.Load().Picture(null, null, "OldOne"));
+            Made one = Now("One", "One-1.0.zip"), two = Now("Two", "Two-1.0.zip"), three = Now("Three", "Three-1.0.zip");
+            var addons = New();
+            Mod before = Have("One", unpacked: "2026-11-20"), after = Have("Two", unpacked: "2026-12-05"), somehow = Have("Three");
+            string Ages() => string.Join(" ", new[] { before, after, somehow }.Select(m => addons.Of(m)?.AgeOf(m).ToString() ?? "nothing"));
+            Same("nothing nothing nothing", Ages());
+            Is(addons.Looked == null, "never looked");
 
-            // an addon's own page: the author has changed the picture
-            Is(addons.LearnPage("[" + Seen("Dodge Addon - Peripeteia", AddonPage + "dodge-addon", "https://media.moddb.com/images/downloads/1/323/322814/new.gif") + "]"), "a new picture is news");
-            foreach (var known in new[] { addons, KnownAddons.Load() })
-                foreach (var page in new[] { "dodge-addon", "Dodge-Addon/", "dodge-addon?x=1#downloadsform" })
-                    Same(AddonPicture + "323/322814/crop_120x90/new.gif", known.Picture(AddonPage + page, null, null));
-            Same(AddonPicture + "323/322814/crop_120x90/new.gif", addons.Picture(null, null, "Dodge"));
-            Same(AddonPage + "dodge-addon", addons.Find(null, null, "Dodge").Page);                  // for the button "ModDB page"
-            Is(addons.Picture("https://evil.example/games/peripeteia/addons/dodge-addon", null, "Dodge") == null, "another web site");
-            Is(addons.LearnPage("[" + Seen("Evade Addon", AddonPage + "dodge-addon", AddonPicture + "323/322814/crop_120x90/new.gif") + "]")
-               && addons.Picture(null, null, "Evade") != null && addons.Picture(null, null, "Dodge") == null, "it has another name now");
+            // ModDB's list only has the day of the last change
+            Look(addons, three, two, one);
+            Same("Changed Unchanged Unknown", Ages());
+            addons = KnownAddons.Load();
+            Same("Changed Unchanged Unknown", Ages());
+            Is(DateTime.Now - addons.Looked < TimeSpan.FromMinutes(1) && addons.Looked <= DateTime.Now, "when it looked");
+
+            // the addon's own page knows better
+            foreach (var addon in new[] { one, two, three }) Open(addons, addon);
+            Same("Current Current Current", Ages());
+            Look(addons, three, two, one);
+            Same("Current Current Current", Ages());
+            Same("Somebody It is good.", addons.Of(before).Author + " " + addons.Of(before).About);
+
+            // a new version, also for the mod that nobody knows anything about: it was the newest one until now
+            foreach (var addon in new[] { one, two, three })
+            {
+                addon.File = addon.Name + "-1.0.1.zip";
+                addon.Md5 = "new";
+                addon.Changed = "2026-12-06T08:00:00+00:00";
+            }
+            Look(addons, three, two, one);
+            Same("Changed Changed Changed", Ages());
+            Is(addons.Of(before).NewerThan(before) == null, "the list has no versions");
+            Open(addons, one);
+            Same("Outdated Changed Changed", Ages());
+            Same("1.0.1", addons.Of(before).NewerThan(before));
+            Look(addons, three, two, one);
+            Same("Outdated Changed Changed", Ages());
+
+            // the player updates it, by hand
+            after = Have("Two", "1.0.1", unpacked: "2026-12-07");
+            Same("Outdated Unchanged Changed", Ages());
+            somehow = Have("Three", "1.0.1");
+            Same("Outdated Unchanged Unknown", Ages());
+            Open(addons, three);
+            Same("Outdated Unchanged Current", Ages());
+            // and another version comes before the player has done something about the first
+            one.File = "One-1.0.2.zip";
+            one.Changed = "2026-12-08T08:00:00+00:00";
+            Look(addons, three, two, one);
+            Same("Outdated Unchanged Current", Ages());
+            Is(addons.Of(before).NewerThan(before) == null, "1.0.1 isn't the newest any more");
+
+            // a new addon comes, another one goes and comes back
+            Look(addons, Now("Four"), two, one);
+            Same("Outdated Unchanged nothing", Ages());
+            Same("Two One Four", string.Join(" ", addons.Offered.Select(a => a.Name)));
+            Same("Two One Four", string.Join(" ", KnownAddons.Load().Offered.Select(a => a.Name)));
+            Look(addons, Now("Four"), three, two, one);
+            Same("Outdated Unchanged Current", Ages());
+
+            // an old page, from before the last change
+            two.Changed = "2026-12-09T08:00:00+00:00";
+            Look(addons, two, three, one, Now("Four"));
+            Same("Outdated Changed Current", Ages());
+            two.Changed = "2026-12-06T08:00:00+00:00";
+            Look(addons, three, two, one, Now("Four"));
+            Same("Outdated Changed Current", Ages());
+        }
+
+        static void Test_Lists_with_a_part_of_the_addons()
+        {
+            Made one = Now("One"), two = Now("Two");
+            var addons = New();
+            string Known() => string.Join(" ", addons.Addons.Select(a => a.Name + (a.Gone ? "-" : ""))) + (addons.Looked == null ? "" : " looked");
+            foreach (var part in new[] { "?filter=t&kw=one", "?sort=dateup-desc&filter=t", "/page/2", "/page/2?sort=dateup-desc", "/one" })
+                Is(!addons.LearnPage(ModDB.Addons + part, ListPage(new[] { one })), "not all addons: " + part);
+            Same("One", Known());
+            foreach (var whole in new[] { "", "/", "?sort=dateup-desc", "?sort=name-asc" })
+            {
+                addons = New();
+                Is(addons.LearnPage(ModDB.Addons + whole, ListPage(new[] { two, one })), "all addons: " + whole);
+                Same("Two One looked", Known());
+            }
+            Look(addons, one);
+            Same("Two- One looked", Known());
+
+            // when there are too many for one page, only ModDB's order by the last change is good for finding updates
+            var many = Enumerable.Range(1, ModDB.MostInList).Select(i => Now("Number " + i)).ToArray();
+            addons = Knowing(one, two);
+            Is(!addons.LearnPage(ModDB.Addons, ListPage(many)), "an old addon with an update is on the next page");
+            Look(addons, many);
+            Same($"{many.Length + 2} addons, 0 gone", $"{addons.Addons.Count} addons, {addons.Addons.Count(a => a.Gone)} gone");
+
+            // ModDB shows something else
+            addons = New();
+            Is(!addons.LearnPage(ModDB.Updates, "<!DOCTYPE html><title>Just a moment...</title>"), "nothing there");
+            Same("", Known());
+            Is(File.ReadAllText(Store.LogFile).Contains("No addons in ModDB's list"), "should be in the log");
+        }
+
+        static void Test_Changes_on_the_first_day()
+        {
+            // on that day an addon's own page doesn't say that it was changed, only the list does
+            var made = Now("Glider", "Glider-1.0.zip");
+            made.Added = made.Changed = DateTime.UtcNow.AddHours(-10).ToString("yyyy-MM-ddTHH:mm:ss+00:00");
+            var mod = Have("Glider");
+            var addons = Knowing(made);
+            string Age() => addons.Of(mod).AgeOf(mod).ToString();
+            Same("Current", Age());
+            void Change(double hours)
+            {
+                made.Changed = DateTime.UtcNow.AddHours(hours).ToString("yyyy-MM-ddTHH:mm:ss+00:00");
+                Look(addons, made);
+            }
+            Change(-2);
+            Same("Current", Age());                                                         // the manager has read the page after that change
+            Change(1);
+            Same("Changed", Age());                                                         // but not after this one
+
+            addons = Knowing(made);
+            made.Md5 = "two";                                                               // uploaded once more, and the page has the same time
+            Open(addons, made);
+            Same("two", KnownAddons.Load().Addons.Single().Md5);
+        }
+
+        static void Test_Outdated()
+        {
+            const string day = "2026-12-01T10:00:00+00:00";
+            // the version in the name of the file, or else of the addon, against the mod's own
+            foreach (var line in new[] { "Current 1.2.0 Mod-1.2.0.zip", "Current 1.2.0 Mod-1.2.zip", "Current 1.2.0 Mod_v1.2.0.7z", "Current 1.2.0 Mod-1.2.0.1.zip", "Current 1.2.0-beta Mod-1.2.0-beta.rar", "Current 1.2.0.5 Mod-1.2.0.zip",
+                "Outdated 1.2.0 Mod-1.2.1.zip", "Outdated 1.9.0 Mod-1.10.zip", "Outdated 1.2.0 1.3_Mod.zip", "Newer 1.2.1 Mod-1.2.0.zip", "Unknown 1.2.0 Mod.zip", "Unknown 1.2.0 MOD.1.zip", "Unknown 1.2.0 Mod2.zip" })
+            {
+                var part = line.Split(' ');
+                Same(line, $"{new Addon { Name = "Mod", Page = AddonPage + "mod", File = part[2], Md5 = "a", Changed = day, Read = day }.AgeOf(Have("Mod", part[1]))} {part[1]} {part[2]}");
+            }
+            var addon = new Addon { Name = "Mod v1.3", Page = AddonPage + "mod", File = "Mod.zip", Md5 = "a", Changed = day, Read = day };
+            void Check(Age age, string update, Mod mod, string why)
+            {
+                Is(addon.AgeOf(mod) == age, $"{why}: {addon.AgeOf(mod)}");
+                Same(update ?? "none", addon.NewerThan(mod) ?? "none");
+            }
+            Check(Age.Outdated, "1.3", Have("Mod", "1.2"), "the addon's name has the version");
+
+            // the manager installed it: then the file counts, whatever the numbers say
+            void Got(string file, bool pack = false, bool byHand = false) => addon.Parts = new List<Part> { new Part { Guid = "ITS.MOD", Dll = "dll", File = file, Pack = pack, ByHand = byHand } };
+            Got("a");
+            Check(Age.Current, "1.3", Have("Mod", "1.2"), "the same file");
+            Got("b");
+            Check(Age.Outdated, null, Have("Mod", "1.3"), "another file with the same number");
+            Check(Age.Current, null, Have("Mod", "1.3", dll: "other"), "the player has put another DLL there");
+            Got("b", pack: true);
+            Check(Age.Outdated, null, Have("Mod", "1.2"), "from a file with several mods, whose number means something else");
+
+            // installed by hand, and there is no number: it was there before ModDB got another file
+            addon.Name = "Mod";
+            Got("a", byHand: true);
+            Check(Age.Unknown, null, Have("Mod"), "could be any version");
+            Check(Age.Unchanged, null, Have("Mod", unpacked: "2026-12-02"), "or not so old");
+            Check(Age.Changed, null, Have("Mod", unpacked: "2026-11-30"), "or too old");
+            Got("b", byHand: true);
+            Check(Age.Outdated, null, Have("Mod"), "ModDB has another file now");
+            Check(Age.Unknown, null, Have("Mod", dll: "other"), "but this one is new here");
+            addon.File = "Mod-1.0.zip";
+            Check(Age.Current, null, Have("Mod", unpacked: "2026-11-30"), "numbers say it better");
+            Check(Age.Newer, null, Have("Mod", "1.1", unpacked: "2026-11-30"), "a test version, for example");
+
+            // ModDB has changed it after the manager has read its page
+            addon.Changed = "2026-12-10T10:00:00+00:00";
+            Check(Age.Changed, null, Have("Mod"), "it was the newest until then");
+            Check(Age.Unknown, null, Have("Mod", "1.1"), "perhaps ModDB has just this one now");
+            Check(Age.Changed, null, Have("Mod", "1.1", unpacked: "2026-12-09"), "ModDB has something newer");
+            Check(Age.Unchanged, null, Have("Mod", "1.1", unpacked: "2026-12-11"), "it came after that change");
+            Check(Age.Outdated, null, Have("Mod", "0.9", unpacked: "2026-12-11"), "outdated stays outdated, but nobody knows the newest version");
+            Got("b");
+            addon.File = "Mod.zip";
+            Check(Age.Outdated, null, Have("Mod"), "another file than the one that ModDB had before");
+            Got("a");
+            Check(Age.Changed, null, Have("Mod"), "the same one, but that was before");
+
+            addon.Read = addon.Changed;
+            addon.File = "Mod-1.0.zip";
+            addon.Parts.Clear();
+            Check(Age.Outdated, "1.0", Have("Mod", "0.9"), "in the normal place");
+            addon.Page = "https://www.moddb.com/mods/mod/downloads/mod-10";
+            Check(Age.Unknown, "1.0", Have("Mod", "0.9"), "here a new version would be on another page");
+            addon.Page = AddonPage + "mod";
+            addon.Changed = addon.Read = "no time";
+            addon.File = "Mod.zip";
+            Check(Age.Unknown, null, Have("Mod", unpacked: "2026-12-01"), "ModDB writes it in a new way");
+        }
+
+        static void Test_When_a_mod_came_here()
+        {
+            var start = DateTime.UtcNow.AddSeconds(-3);
+            DateTime made = new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc), before = made.AddDays(-30);
+            var file = InGame("BepInEx/plugins/Slide/Slide.dll");
+            string Shown() => Mod.In(game).Single() is var mod ? mod.Main.Version + (mod.Since > start ? " now" : mod.Since.ToString(" MM-dd")) + (mod.Unpacked ? " unpacked" : "") : null;
+            string Release(string version)
+            {
+                Plugin(version + "/BepInEx/plugins/Slide/Slide.dll", "a", version);
+                File.SetLastWriteTimeUtc(At(version + "/BepInEx/plugins/Slide/Slide.dll"), made);
+                return Zip(version);
+            }
+            ZipFile.ExtractToDirectory(Release("1.0"), game.Folder);                        // the player unpacks it
+            Same("1.0 now unpacked", Shown());
+
+            File.SetCreationTimeUtc(file, before);                                          // a newer one was written over it, or it was made here
+            Same("1.0 11-01", Shown());
+            File.SetCreationTimeUtc(file, made.AddMinutes(-1));
+            Same("1.0 11-01", Shown());
+
+            // the manager puts a new one there. Windows would give it the old time back
+            File.SetCreationTimeUtc(file, before);
+            Install(Release("1.1"));
+            Same("1.1 now unpacked", Shown());
+            Mod.In(game).Single().Switch(game, false);
+            Same("1.1 now unpacked", Shown());
+
+            // a file that has been on this PC for a while
+            var old = Release("1.2");
+            File.SetCreationTimeUtc(old, made.AddDays(10));
+            File.SetLastWriteTimeUtc(old, made.AddDays(9));
+            Install(old);
+            Same("1.2 11-11 unpacked", Shown());
+            File.SetLastWriteTimeUtc(old, made.AddDays(12));                                // a browser has written over an older one
+            Install(old);
+            Same("1.2 11-13 unpacked", Shown());
+            Directory.SetCreationTimeUtc(At("1.2"), made.AddDays(20));                      // the folder that the player has unpacked
+            Directory.SetLastWriteTimeUtc(At("1.2"), made.AddDays(5));
+            Install(At("1.2"));
+            Same("1.2 11-21 unpacked", Shown());
+        }
+
+        static void Test_Update_of_a_file_without_a_version()
+        {
+            Made plain = Now("Gun Pack", "GUN_PACK.1.zip", "first"), other = Now("Other", "Other.zip");
+            var addons = New();
+            var mod = Have("GunPack");
+            string Age() => addons.Of(mod).AgeOf(mod).ToString();
+            void Visit(bool own)
+            {
+                Look(addons, plain, other);
+                if (own) Open(addons, plain);
+                addons.Remember(new[] { mod });
+            }
+            Visit(false);
+            Same("Unknown", Age());
+            Visit(true);
+            Same("Unknown", Age());                                                         // could be any version, but the manager remembers which file ModDB had
+            plain.Md5 = "second";
+            plain.Changed = "2026-12-02T10:00:00+00:00";
+            addons = KnownAddons.Load();
+            Visit(false);
+            Same("Changed", Age());                                                         // it can't be the file that ModDB has now... 
+            Visit(true);
+            Same("Outdated", Age());                                                        // until the player does something about it
+
+            mod = Have("GunPack", dll: "new one");                                          // by hand again
+            Same("Unknown", Age());
+            Visit(true);
+            Same("Unknown", Age());
+            addons.Installed(addons.Of(mod), "second", new[] { mod }, new string[0], false);     // with the manager
+            Same("Current", Age());
+            plain.Md5 = "third";
+            plain.Changed = "2026-12-03T10:00:00+00:00";
+            Visit(false);
+            Same("Changed", Age());
+            Visit(true);
+            Same("Outdated", Age());
+
+            plain.Md5 = "fourth";                                                           // the player gets it before the manager has read its page
+            plain.Changed = "2026-12-04T10:00:00+00:00";
+            mod = Have("GunPack", dll: "newest", unpacked: "2026-12-05");
+            Visit(false);
+            Same("Unchanged", Age());
+            Visit(true);
+            Same("Unchanged", Age());
+
+            var one = Now("One", "One-1.0.zip");                                            // for the author of a mod, who has the next version already
+            mod = Have("One", "2.0");
+            Look(addons, one);
+            Open(addons, one);
+            addons.Remember(new[] { mod });
+            Same("Newer", Age());
+            one.Changed = "2026-12-05T10:00:00+00:00";
+            Look(addons, one);
+            Same("Unknown", Age());
         }
 
         static void Test_Summaries()
         {
-            const string whole = "Play it in other languages. Click the flag on the main menu, and that's it.", cut = "Play it in other languages. Click the flag...";
-            var addons = Knowing();
-            bool See(string about, string author = null) => addons.LearnPage("[" + Seen("Languages", AddonPage + "languages", AddonPicture + "1/l.png", about, author) + "]");
-            void Knows(string about, string author)
-            {
-                foreach (var known in new[] { addons, KnownAddons.Load() })
-                {
-                    Same(about, known.Find(null, null, "Languages").About);
-                    Same(author, known.Find(null, null, "Languages").Author);
-                }
-            }
-            Is(See(null), "a new addon");
-            Knows(null, null);
-            Is(See(cut) && !See(cut), "the beginning is better than nothing");
-            Knows(cut, null);
-            Is(See("Play it in other languages. Click the flag on the main..."), "a longer beginning");
-            Is(See("  " + whole.Replace(" Click", "\\n\\t Click") + "\\n"), "the whole summary");
-            Knows(whole, null);
-            Is(!See(cut) && !See(whole) && !See(null) && !See(" "), "a page only has the beginning, or nothing");
-            Knows(whole, null);
-
-            Is(See(cut, "\\n\\t\\tSomebody ") && !See(cut, "Somebody") && !See(cut), "its own page says who made it");
-            Knows(whole, "Somebody");
-            Is(See("Now it speaks more..."), "another summary");
-            Knows("Now it speaks more...", "Somebody");
-            Is(See("Now it speaks more... and more.", "Another"), "another uploader");
-            Knows("Now it speaks more... and more.", "Another");
+            const string whole = "Play it in other languages. Click the flag on the main menu of the game, and that's really all you have to do.";
+            var made = Now("Languages");
+            var addons = New();
+            string Known() => KnownAddons.Load().At(AddonPage + "languages").About + " / " + (addons.At(AddonPage + "languages").Author ?? "nobody");
+            made.About = whole;
+            Look(addons, made);
+            Same(whole.Substring(0, 60) + "... / nobody", Known());                         // the beginning is better than nothing
+            Open(addons, made);
+            Same(whole + " / Somebody", Known());
+            Look(addons, made);
+            Same(whole + " / Somebody", Known());
+            made.About = "Now it speaks more languages, and all of the notes and signs in the levels are translated, too.";
+            Look(addons, made);
+            Same(made.About.Substring(0, 60) + "... / Somebody", Known());                  // another summary
+            made.Author = "Another";
+            made.Changed = "2026-12-02T10:00:00+00:00";
+            Open(addons, made);
+            Same(made.About + " / Another", Known());
         }
 
-        static void Test_Addon_names()
+        static void Test_Saved_addons()
         {
+            // from the version with the mod list
+            File.WriteAllText(SavedAddons, "{\"addons\":[{\"about\":\"x\",\"mods\":[\"a.b\"],\"name\":\"One\",\"page\":\"" + AddonPage + "one\",\"picture\":\"" + AddonPicture + "1/crop_120x90/x.png\"}],\"feedTime\":639337440440292974}");
+            var addons = KnownAddons.Load();
+            Same("One x 0", addons.Addons.Single() is var a ? $"{a.Name} {a.About} {a.Parts.Count}" : null);
+            Is(addons.Looked == null, "that version never looked");
+            foreach (var damaged in new[] { "{\"addons\": [", "", "null", "{}" })
+            {
+                File.WriteAllText(SavedAddons, damaged);
+                Same("0", KnownAddons.Load().Addons.Count + "");
+            }
+        }
+
+        static void Test_Pictures_of_addons()
+        {
+            string Shown(string picture)
+            {
+                var addons = New();
+                addons.LearnPage(ModDB.Addons, ListRow(AddonPage + "x", "X", "2026-12-01", "x", picture));
+                return KnownAddons.Load().At(AddonPage + "x").Picture;
+            }
+            // the same one in all sizes
+            foreach (var size in new[] { "cache/images/downloads/1/324/7/crop_120x90/a b.gif", "images/downloads/1/324/7/a b.gif", "cache/images/downloads/1/324/7/thumb_620x2000/a b.gif" })
+                Same("https://media.moddb.com/cache/images/downloads/1/324/7/crop_120x90/a b.gif", Shown("https://media.moddb.com/" + size));
+            foreach (var other in new[] { "https://media.moddb.com/images/games/1/75/74795/PeriScreenLogo.png", "https://evil.example/images/downloads/1/x.png", null })
+                Is(Shown(other) == null, $"not an addon's picture: {other}");
+        }
+
+        static void Test_Addons_of_mods()
+        {
+            // a mod's name = an addon's name. That's all that ModDB's list has
             foreach (var pair in new[] { "Localization Framework=Peripeteia Localization Framework", "Dodge=Dodge Addon", "SlidingMod=Sliding Addon", "Peripeteia Versus=PERIPETEIA VERSUS",
-                "Marie's Wardrobe=Maries Wardrobe", "PT-BR=Peripeteia PT BR Mod", "PeripeteiaCheatMenu=Peripeteia Cheat Menu addon - Peripeteia", "\u65e5\u672c\u8a9e=\u65e5\u672c\u8a9e Mod",
-                "Gun!=Gun Animator", "Overhaul!=Gunplay Overhaul", "Model Replacer!=el Replacer", "Peripeteia Mod!=Peripeteia Addon", "!=Peripeteia", "-!=-" })
+                "Marie's Wardrobe=Maries Wardrobe", "Marie\u2019s Beret=Marie's Berets", "PT-BR=Peripeteia PT BR Mod", "PeripeteiaCheatMenu=Peripeteia Cheat Menu", "\u65e5\u672c\u8a9e=\u65e5\u672c\u8a9e Mod", "Night Vision=Night Vision v1.2",
+                "Peripeteia Performance Fix=Performance Fixes", "Peripeteia Mod Configurator=[P.M.C] Peripeteia Mod Configurator", "Glass=Glasses", "Bosses=Boss",
+                "Gun!=Gun Animator", "Overhaul!=Gunplay Overhaul", "Model Replacer!=el Replacer", "Peripeteia Mod!=Peripeteia Addon", "!=Peripeteia", "-!=-", "AK-47!=AK-74", "[ABC]!=[ABC]", "Bus!=Bu Ses" })
             {
                 bool same = !pair.Contains("!=");
                 var names = pair.Split(new[] { same ? "=" : "!=" }, StringSplitOptions.None);
-                Is(Knowing(Seen(names[1], AddonPage + "x", AddonPicture + "1/x.png")).Picture(null, null, names[0]) != null == same, pair);
+                var seen = New();
+                Look(seen, new Made { Name = names[1] });
+                Is(seen.Of(Have(names[0], guid: "a.b")) != null == same, pair);
             }
-            var addons = Knowing(Seen("Cheat Menu", AddonPage + "a", AddonPicture + "1/a.png"), Seen("Peripeteia Cheat Menu", AddonPage + "b", AddonPicture + "2/b.png"),
-                Seen("Night Vision", "https://www.moddb.com/games/another/addons/night-vision", AddonPicture + "3/c.png"));
-            Same(AddonPicture + "1/crop_120x90/a.png", addons.Picture(null, null, "cheat menu"));
-            Is(addons.Picture(null, null, "CheatMenu") == null, "could be both, so rather none");
-            Is(addons.Picture(null, null, "Night Vision") == null, "an addon for another game");
+
+            // the names of files, folders and guids help when the mod and its page are called something else
+            var addons = Knowing(Now("Faster", "PeripeteiaPerf-1.2.0.zip"), Now("Back home after Outskirts", "EndingToHome.zip"),
+                Now("COOLGUY GUN PACK", "COOLGUY_GUN_PACK.1.zip"), Now("Sliding Addon", "Sliding-1.0.zip"), Now("My Addon", "My.zip"), Now("Gone Addon"));
+            addons.At(AddonPage + "gone-addon").Gone = true;
+            string Found(Mod mod) => addons.Of(mod)?.Name ?? "none";
+            Same("Faster", Found(Have("Performance Fix", file: "PeripeteiaPerf.dll")));
+            Same("Back home after Outskirts", Found(Have("Some plugin", guid: "com.somebody.EndingToHome")));
+            Same("COOLGUY GUN PACK", Found(Have("CGP", file: "CoolguyGunPack.dll")));
+            var folder = Have("CGP");
+            folder.IsFolder = true;
+            folder.Path = @"C:\plugins\COOLGUY_GUN_PACK";
+            Same("COOLGUY GUN PACK", Found(folder));
+            Same("Sliding Addon", Found(Have("Slide", file: "SlidingMod.dll")));
+            Same("none", Found(Have("Something", file: "My.dll")));                          // two letters say nothing
+            Same("none", Found(Have("Gone")));
+
+            // no doubt allowed
+            addons = Knowing(Now("Cheat Menu"), Now("Peripeteia Cheat Menu"), Now("One", "Tools.zip"), Now("Two", "Tools.1.zip"));
+            Same("Cheat Menu", Found(Have("cheat menu")));
+            Same("none", Found(Have("CheatMenu")));
+            Same("none", Found(Have("Tools")));
+            addons = New();
+            addons.LearnPage("https://www.moddb.com/games/another/addons/night-vision", OwnPage(Now("Night Vision")).Replace(AddonPage, "https://www.moddb.com/games/another/addons/"));
+            Is(addons.Addons.Count == 1 && addons.Of(Have("Night Vision")) == null && !addons.Offered.Any(), "an addon for another game");
         }
 
         static void Test_Addon_that_a_mod_came_from()
         {
-            string Small(string name) => $"{AddonPicture}{name.Length}/crop_120x90/{name}.png";
-            string Page(string name) => Seen(name, AddonPage + name, $"https://media.moddb.com/images/downloads/1/{name.Length}/{name}.png");
             Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "Some.Body.A", "1.0", "Strange name");
             Plugin("Peripeteia/BepInEx/plugins/B/B.dll", "somebody.b", "1.0", "Dodge");
             Plugin("Peripeteia/BepInEx/plugins/C/C.dll", "somebody.c", "1.0", "Helper");
             Mod[] These(string guids) => Mod.In(game).Where(m => guids.Split(' ').Any(m.Has)).ToArray();
-            string Shown(KnownAddons known) => string.Join(" ", Mod.In(game).OrderBy(m => m.Main.Guid).Select(m => known.Picture(null, m.Main.Guid, m.Main.Name) is string p ? Path.GetFileNameWithoutExtension(p) : "-"));
-            var addons = Knowing(Page("dodge"), Page("first"), Page("pack"), Page("other"));
-            Same("- dodge -", Shown(addons));
+            string Shown(KnownAddons known) => string.Join(" ", Mod.In(game).OrderBy(m => m.Main.Guid).Select(m => known.Of(m) is Addon a ? a.Name + (a.AgeOf(m, known.PackOf(m)) is var age && age == Age.Current ? "" : ":" + age) : "-"));
+            var addons = Knowing(Now("Dodge"), Now("First"), Now("Pack"), Now("Other"));
+            void Install(string guids, string page, string md5, bool pack = false) => addons.Installed(addons.At(page == null ? null : AddonPage + page), md5, These(guids), new string[0], pack);
+            Same("- Dodge:Unchanged -", Shown(addons));
 
-            addons.Installed(These("somebody.b"), null, false);                     // the player's own file
-            addons.Installed(These("somebody.b"), AddonPage + "never-seen", false);
-            Same("- dodge -", Shown(addons));
-            addons.Installed(These("some.body.a"), AddonPage + "first?x=1", false);
-            addons.Installed(These("some.body.a"), null, false);                    // once more, this time by hand
-            Same("first dodge -", Shown(addons));
-            addons.Installed(These("some.body.a somebody.b somebody.c"), AddonPage + "pack", true);     // only for the one without a picture
-            Same("first dodge pack", Shown(addons));
-            Same("first dodge pack", Shown(KnownAddons.Load()));                    // after a new start
-            addons.Installed(These("somebody.b"), AddonPage + "other", false);      // not the Dodge that everyone knows
-            Same("first other pack", Shown(addons));
-            addons.Installed(These("somebody.b"), AddonPage + "first", false);      // and then another one
-            addons.Installed(These("somebody.b"), AddonPage + "other", false);
-            Same("first other pack", Shown(KnownAddons.Load()));
+            Install("somebody.b", null, "x");                                       // not from ModDB
+            Install("somebody.b", "never-seen", "x");
+            Same("- Dodge:Unchanged -", Shown(addons));
+            Install("some.body.a", "first?x=1", "md5 of first");
+            Same("First Dodge:Unchanged -", Shown(addons));
+            Install("some.body.a somebody.b somebody.c", "pack", "md5 of pack", true);
+            Same("First Dodge:Unknown Pack", Shown(addons));                        // only for the one that has no other
+            Same("First Dodge:Unknown Pack", Shown(KnownAddons.Load()));
+            Install("somebody.b", "other", "md5 of other");                         // not the Dodge that everyone knows
+            Same("First Other Pack", Shown(addons));
+            Install("somebody.b", "first", "md5 of first");                         // and then another one
+            Same("Pack First Pack", Shown(addons));
+            Install("somebody.b", "dodge", "a new file");                           // uploaded after the manager has read the page
+            Same("Pack Dodge Pack", Shown(KnownAddons.Load()));
 
-            Same(Small("first"), addons.Picture(null, "SOME.BODY.A", "Strange name"));
-            Same(Small("dodge"), addons.Picture(AddonPage + "dodge", "somebody.b", "Dodge"));       // the mod list knows better
-            addons.LearnPage("[" + Seen("first", AddonPage + "first", AddonPicture + "5/crop_120x90/new.png") + "]");
-            Same("new other pack", Shown(KnownAddons.Load()));
+            Plugin("Peripeteia/BepInEx/plugins/C/C.dll", "somebody.c", "1.1", "Helper");        // the player has another version of it from somewhere
+            Same("Pack Dodge -", Shown(addons));
+            addons.At(AddonPage + "pack").Md5 = "newer";
+            Same("Pack:Outdated Dodge -", Shown(addons));
         }
 
-        // ---------------------------------------------------------------- versions and the list
+        static void Test_Age_of_a_mod_in_a_pack()
+        {
+            Plugin("Peripeteia/BepInEx/plugins/Dodge/Dodge.dll", "somebody.dodge", "1.1.0", "Dodge");
+            Plugin("Peripeteia/BepInEx/plugins/Versus/Versus.dll", "somebody.versus", "1.2.5", "Versus");
+            foreach (bool hasVersion in new[] { true, false })
+            {
+                Made dodge = Now("Dodge", hasVersion ? "Dodge-1.1.0.zip" : "Dodge.zip"), pack = Now("Versus", "Versus-1.2.5.zip");
+                dodge.Changed = "2026-12-05T10:00:00+00:00";
+                pack.Changed = "2026-12-10T10:00:00+00:00";
+                var addons = New();
+                string Ages() => string.Join(" ", Mod.In(game).OrderBy(m => m.Main.Guid).Select(m => addons.Of(m).AgeOf(m, addons.PackOf(m))));
+                Look(addons, pack, dodge);
+                Same("Unchanged Unchanged", Ages());                                // unpacked today
+                Open(addons, pack);
+                addons.Installed(addons.At(AddonPage + "versus"), "md5 of versus", Mod.In(game), new string[0], true);
+                addons = KnownAddons.Load();
+                Same("Unknown Current", Ages());                                    // its author could have taken an old Dodge
+                dodge.Changed = "2026-12-20T10:00:00+00:00";
+                Look(addons, dodge, pack);
+                Same("Changed Current", Ages());                                    // the one in the pack is older than that, although it was installed today
+                Open(addons, dodge);
+                addons.Remember(Mod.In(game));
+                Same(hasVersion ? "Current Current" : "Changed Current", Ages());   // its page says it, when there is a version
+                dodge.File = dodge.File.Replace("1.1.0", "1.2.0");
+                dodge.Md5 = "a newer one";
+                dodge.Changed = "2026-12-21T10:00:00+00:00";
+                Look(addons, dodge, pack);
+                Same("Changed Current", Ages());
+                Open(addons, dodge);
+                Same("Outdated Current", Ages());
+                addons.Installed(addons.At(AddonPage + "dodge"), "a newer one", Mod.In(game).Where(m => m.Has("somebody.dodge")).ToList(), new string[0], false);
+                Same("Current Current", Ages());                                    // then the player gets it from its own page
+            }
+        }
+
+        static void Test_Addon_that_a_file_is_from()
+        {
+            var addons = Knowing(Now("One"), Now("Two"));
+            string Source(string md5, string page = null) => addons.Source(md5, page)?.Name ?? "none";
+            Same("One", Source("md5 of one"));                                      // wherever the player has got it
+            Same("One", Source("md5 of one", AddonPage + "one"));
+            Same("One", Source("md5 of one", AddonPage + "two"));                    // the file knows it best
+            Same("Two", Source("a new one", AddonPage + "two"));
+            Same("none", Source("something", "https://builds.bepinex.dev/projects/bepinex_be"));
+            Same("none", Source("something"));
+            Same("none", Source(null));                                             // a folder
+            Look(addons, Now("Three"));
+            Same("none", Source(null));                                             // one whose file nobody knows yet
+        }
+
+        static void Test_Skins_from_an_addon()
+        {
+            Wardrobe();
+            MakeSkin("Peripeteia/BepInEx/plugins/MariesWardrobe/Skins/Red", "Another red");
+            MakeSkin("new/Red", "Red beret");
+            MakeSkin("new/Black", "Black beret");
+            var addons = Knowing(Now("Beret collection"));
+            var addon = addons.Addons.Single();
+            Age Now_() => KnownAddons.Load().Addons.Single().AgeOf(Mod.In(game), Skin.In(Skin.Home(game, Mod.In(game))));
+            Is(Now_() == Age.Unknown, "nothing from it is there");
+            using (var package = Package.Open(Zip("new")))
+            {
+                package.Install(game);
+                Same("Black,Red 2", string.Join(",", package.SkinFolders.Select(Path.GetFileName)));
+                addons.Installed(addon, "md5 of beret collection", package.Mods, package.SkinFolders, false);
+            }
+            Is(Now_() == Age.Current, "just installed");
+            var made = Now("Beret collection", md5: "newer");
+            made.Changed = "2026-12-02T10:00:00+00:00";
+            Look(addons, made);
+            Is(Now_() == Age.Changed, "ModDB has changed something");
+            Open(addons, made);
+            Is(Now_() == Age.Outdated, "ModDB has a new file");
+            Directory.Delete(InGame("BepInEx/plugins/MariesWardrobe/Skins/Black"), true);
+            Is(Now_() == Age.Outdated, "one is still there");
+            Directory.Delete(InGame("BepInEx/plugins/MariesWardrobe/Skins/Red 2"), true);
+            Is(Now_() == Age.Unknown, "the player has removed them");
+        }
+
+        static void Test_The_managers_own_file()
+        {
+            Write("new/Peripeteia Mod Manager/PeripeteiaModManager.exe", "x");
+            Write("new/Peripeteia Mod Manager/Mono.Cecil.dll", "x");
+            Fails(() => Install(Zip("new")), "the manager itself");
+            var addons = Knowing(Now("Peripeteia Mod Manager", "PeripeteiaModManager-1.0.0.1.zip"), Now("Other"));
+            Same("Other", string.Join(" ", addons.Offered.Select(a => a.Name)));
+            Same("1.0.0", addons.At(ModDB.Manager).Version);
+            Is(addons.At(ModDB.Manager).IsManager && !addons.Offered.Single().IsManager, "which one is the manager");
+        }
+
+        static void Test_Marie_s_Wardrobe_that_was_never_seen()
+        {
+            var addons = New();
+            var wardrobe = addons.Wardrobe();
+            Same(Skin.WardrobePage + " Marie's Wardrobe", wardrobe.Page + " " + wardrobe.Name);
+            Open(addons, Now("Marie's Wardrobe", "MariesWardrobe-1.0.6.zip"));
+            Is(addons.Wardrobe() == wardrobe && wardrobe.Version == "1.0.6", "it's the same one");
+        }
+
+        static void Test_Text_from_the_internet()
+        {
+            var text = "<rss>\u00e4\u65e5" + new string('x', 5000);
+            Same(text, Web.GetText(Serve(Answer("200 OK", System.Text.Encoding.UTF8.GetBytes(text)))).Result);
+            Is(Broken(() => Web.GetText(Serve(Answer("404 Not Found"))).Wait()) && Broken(() => Web.GetText(Serve(Answer("503 Service Unavailable"))).Wait()), "a problem is not a text");
+        }
+
+        // ---------------------------------------------------------------- versions and texts
 
         static void Test_Versions()
         {
@@ -1338,75 +1879,24 @@ namespace PeripeteiaModManager.Tests
                 for (int j = 0; j < order.Length; j++)
                     Is(Math.Sign(Versions.Compare(order[i], order[j])) == Math.Sign(i.CompareTo(j)), $"\"{order[i]}\" against \"{order[j]}\"");
             Is(Versions.Compare("1.2", "1.2.0") == 0 && Versions.Compare("1.0.0+a", "v1.0") == 0 && Versions.Compare(null, "") == 0, "same versions");
-        }
-
-        static void Test_Mod_list()
-        {
-            const string page = "https://www.moddb.com/games/peripeteia/addons/x";
-            var list = ModList.Parse("{\"updated\":\"2026-12-23\",\"something new\":[1],\"mods\":["
-                + "{\"name\":\"A\",\"guid\":\"a.b\",\"version\":\"1.0\",\"page\":\"" + page + "\"},"
-                + "{\"name\":\"no guid\",\"version\":\"1.0\",\"page\":\"" + page + "\"},"
-                + "{\"name\":\"B\",\"guid\":\"b\",\"version\":\"1.0\",\"page\":\"" + page + "\",\"picture\":\"https://evil.example/x.png\"},"
-                + "{\"name\":\"C\",\"guid\":\"c\",\"version\":\"1.0\",\"page\":\"" + page + "\",\"picture\":\"https://media.moddb.com/x.png\"},"
-                + "{\"name\":\"elsewhere\",\"guid\":\"c\",\"version\":\"1.0\",\"page\":\"https://moddb.com.evil.example/x\"}]}");
-            Same("A,B,C", string.Join(",", list.Mods.Select(m => m.Name)));
-            Is(list.Mods[1].Picture == null && list.Mods[2].Picture != null, "only pictures from ModDB");
-            Plugin("Peripeteia/BepInEx/plugins/A/A.dll", "A.B", "1.0");
-            Same("A", list.Find(Mod.In(game).Single()).Name);
-            foreach (var broken in new[] { "", "{", "[]", "{\"mods\":3}", "{\"updated\":\"x\"}", "404: Not Found" })
-            {
-                bool threw = false;
-                try { ModList.Parse(broken); } catch (Exception e) when (!(e is NullReferenceException)) { threw = true; }
-                Is(threw, $"should not be taken as a list: {broken}");
-            }
-        }
-
-        static void Test_A_newer_list_without_pictures()
-        {
-            string List(string version, string picture) => "{\"updated\":\"2026-12-23\",\"mods\":[{\"name\":\"A\",\"guid\":\"a\",\"version\":\"" + version + "\",\"page\":\"https://www.moddb.com/games/peripeteia/addons/x\""
-                + (picture == null ? "" : ",\"picture\":\"https://media.moddb.com/" + picture + "\"") + "},"
-                + "{\"name\":\"New\",\"guid\":\"new" + version + "\",\"version\":\"1.0\",\"page\":\"https://www.moddb.com/games/peripeteia/addons/y\"}]}";
-            string Shown() => string.Join(", ", ModList.Local().Mods.Select(m => m.Version + " " + (m.Picture ?? "none").Split('/').Last()));
-            string bundled = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "modlist.json"), saved = Path.Combine(Store.Folder, "modlist.json");
-            Directory.CreateDirectory(Store.Folder);
-            Same("", Shown());                                  // no list at all
-            File.WriteAllText(saved, List("1.1", null));
-            Same("1.1 none, 1.0 none", Shown());                // nothing came with the manager
-            try
-            {
-                File.WriteAllText(bundled, List("1.0", "came-with-it.png"));
-                Same("1.1 came-with-it.png, 1.0 none", Shown());
-                File.WriteAllText(saved, List("1.1", "newer.png"));
-                Same("1.1 newer.png, 1.0 none", Shown());
-            }
-            finally { File.Delete(bundled); }
-        }
-
-        static void Test_The_real_mod_list()
-        {
-            var text = File.ReadAllText(Path.Combine(Source(), "modlist.json"));
-            var list = ModList.Parse(text);
-            Same(text.Split(new[] { "\"guid\"" }, StringSplitOptions.None).Length - 1 + " mods", list.Mods.Count + " mods");
-            Is(list.Mods.Select(m => m.Guid.ToLowerInvariant()).Distinct().Count() == list.Mods.Count, "a guid is in the list twice");
-            Is(list.Mods.Select(m => m.Page).Distinct().Count() == list.Mods.Count, "a page is in the list twice");
-            foreach (var mod in list.Mods)
-                Is(!string.IsNullOrEmpty(mod.About) && !string.IsNullOrEmpty(mod.Author) && !string.IsNullOrEmpty(mod.WorksWith), $"{mod.Name} lacks something");
-            Same("", string.Join(", ", list.Mods.Where(m => m.Picture == null).Select(m => m.Name + " has no picture")));
+            foreach (var pair in new[] { "Mod-1.2.0=1.2.0", "Mod_v1.2=1.2", "MyMod1.10.3-beta=1.10.3", "PeripeteiaModManager-1.0.0.1=1.0.0", "1.2 Mod=1.2", "Mod 2=none", "GUN_PACK.1=none", "AK-47=none", "Mod=none", "=none" })
+                Same(pair, pair.Split('=')[0] + "=" + (Versions.In(pair.Split('=')[0]) ?? "none"));
+            Is(Versions.In(null) == null, "no name");
         }
 
         /// <summary>The folder with the manager's source code.</summary>
         static string Source()
         {
             var folder = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-            while (folder != null && !File.Exists(Path.Combine(folder.FullName, "modlist.json"))) folder = folder.Parent;
-            Is(folder != null, "modlist.json not found");
+            while (folder != null && !File.Exists(Path.Combine(folder.FullName, "PeripeteiaModManager.csproj"))) folder = folder.Parent;
+            Is(folder != null, "the source code is not there");
             return folder.FullName;
         }
 
         static void Test_Texts_are_translated()
         {
-            // everything the manager can say: T("...") and new UserError("...") in the code, {my:T '...'} in the windows, and the bundled mod list
-            var said = new HashSet<string>(ModList.Parse(File.ReadAllText(Path.Combine(Source(), "modlist.json"))).Mods.Select(m => m.About));
+            // everything the manager can say: T("...") and new UserError("...") in the code, {my:T '...'} in the windows
+            var said = new HashSet<string>();
             foreach (var file in new[] { Source(), Path.Combine(Source(), "Core") }.SelectMany(f => Directory.GetFiles(f)))
             {
                 var code = file.EndsWith(".cs") ? @"(?:\bT\(|UserError\((?:e, )?)""((?:[^""\\]|\\.)*)""" : file.EndsWith(".xaml") ? @"\{my:T '([^']*)'\}" : null;
@@ -1439,12 +1929,14 @@ namespace PeripeteiaModManager.Tests
             {
                 Same("Slide {0} 1.1 ist installiert.", Install(At("new.zip")));
                 Same("no such text", Texts.T("no such text"));
+                Same("05.12.2026", Texts.Day(new DateTime(2026, 12, 5)));
                 var error = new UserError("{0} is a link to another place. Remove it by hand.", "x");
                 Same("x is a link to another place. Remove it by hand.", error.Message);
                 Same("x ist eine Verknüpfung zu einem anderen Ort. Entferne sie von Hand.", error.Shown);
                 Is(File.ReadAllText(Store.LogFile).Contains("Installed: Slide {0} 1.1"), "the log should be in English");
             }
             finally { Texts.Now = Texts.Languages[0]; }
+            Same("Dec 5, 2026", Texts.Day(new DateTime(2026, 12, 5)));
             OnLinux(() => Same("x is in the trash.", Texts.T("{0} is in the Recycle Bin.", "x")));
 
             Store.Save(new Settings { Language = "Polish", GameFolder = "x" });
@@ -1455,6 +1947,5 @@ namespace PeripeteiaModManager.Tests
         }
 
         static T Also<T>(this T value, Action<T> action) { action(value); return value; }
-        static string Picture(this KnownAddons addons, string page, string guid, string name) => addons.Find(page, guid, name)?.Picture;
     }
 }

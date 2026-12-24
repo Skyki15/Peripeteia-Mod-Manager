@@ -60,9 +60,12 @@
             <ItemsControl x:Name="Rows" Margin="22,4,14,20" Focusable="False">
                 <ItemsControl.Resources>
                     <DataTemplate DataType="{x:Type my:Heading}">
-                        <TextBlock FontSize="15" Margin="0,18,0,8">
-                            <Run Text="{Binding Text, Mode=OneWay}" Foreground="{StaticResource Green}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource Dim}" /><Run Text="   " /><Run Text="{Binding Note, Mode=OneWay}" Foreground="{StaticResource Amber}" FontSize="13" />
-                        </TextBlock>
+                        <DockPanel Margin="0,14,0,6">
+                            <Button DockPanel.Dock="Right" Content="{Binding Button}" Visibility="{Binding ButtonVisible}" Margin="12,0,0,0" Padding="12,3" Click="Look_Click" />
+                            <TextBlock FontSize="15" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,2">
+                                <Run Text="{Binding Text, Mode=OneWay}" Foreground="{StaticResource Green}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Count, Mode=OneWay}" Foreground="{StaticResource Dim}" /><Run Text="   " /><Run Text="{Binding Note, Mode=OneWay}" Foreground="{Binding NoteColor, Mode=OneWay}" FontSize="13" />
+                            </TextBlock>
+                        </DockPanel>
                     </DataTemplate>
                     <DataTemplate DataType="{x:Type my:SkinRow}">
                         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,4" Padding="12,3">
@@ -96,7 +99,8 @@
                                     <TextBlock TextTrimming="CharacterEllipsis">
                                         <Run Text="{Binding Title, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" /><Run Text="   " /><Run Text="{Binding Details, Mode=OneWay}" Foreground="{StaticResource Dim}" />
                                     </TextBlock>
-                                    <TextBlock Text="{Binding About}" Visibility="{Binding AboutVisible}" Foreground="{StaticResource Dim}" TextWrapping="Wrap" TextTrimming="WordEllipsis" LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="{Binding AboutHeight}" Margin="0,2,0,0" />
+                                    <!-- a summary can be long, two lines of it are as high as the picture -->
+                                    <TextBlock Text="{Binding About}" Visibility="{Binding AboutVisible}" Foreground="{StaticResource Dim}" TextWrapping="Wrap" TextTrimming="WordEllipsis" LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="37" Margin="0,2,0,0" />
                                     <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVisible}" Foreground="{Binding StatusColor}" TextWrapping="Wrap" Margin="0,3,0,0" />
                                 </StackPanel>
 

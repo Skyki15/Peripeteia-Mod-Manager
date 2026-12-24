@@ -72,6 +72,9 @@ namespace PeripeteiaModManager
             return values.Length == 0 ? text : string.Format(Now.Culture, text, values);
         }
 
+        /// <summary>A day, the way the player's language writes it. In English 12/5 could be in May or in December.</summary>
+        public static string Day(DateTime time) => time.ToString(Now == Languages[0] ? "MMM d, yyyy" : "d", Now.Culture);
+
         /// <summary>Lines like "English = translation". \n is a new line, and lines that start with # are remarks.</summary>
         public static Dictionary<string, string> Read(string language)
         {

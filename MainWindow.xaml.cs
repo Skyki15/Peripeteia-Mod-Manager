@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,13 +23,14 @@ namespace PeripeteiaModManager
         readonly Settings settings = Store.LoadSettings();
         readonly SemaphoreSlim work = new SemaphoreSlim(1, 1);     // one change to the game folder at a time
         Game game;
-        ModList list = ModList.Local();
         string shown;                                              // what the list shows now
-        bool online;                                               // the list is fresh from the internet
+        List<Mod> mine = new List<Mod>();                          // the player's mods in it, each one once
         int scans;
         CancellationTokenSource loaderDownload;
         bool toldAboutWardrobe;                                    // once is enough
         readonly KnownAddons addons = KnownAddons.Load();
+        readonly Stopwatch sinceFeed = new Stopwatch();
+        readonly Mod me = Myself();
         readonly Dictionary<string, Task<Picture>> pictures = new Dictionary<string, Task<Picture>>();      // by address
         readonly List<Picture> moving = new List<Picture>();
         readonly Stopwatch clock = new Stopwatch();
@@ -46,7 +48,7 @@ namespace PeripeteiaModManager
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
             game = folder == null ? Game.Find(settings.GameFolder) : Game.IsGame(folder) ? new Game(folder) : null;
             Loaded += Window_Loaded;
-            Activated += async (s, e) => { if (IsLoaded && work.CurrentCount > 0) await Refresh(); };
+            Activated += Window_Activated;
             Activated += (s, e) => PlayPictures();
             Deactivated += (s, e) => PlayPictures();
             Closing += Window_Closing;
@@ -58,22 +60,34 @@ namespace PeripeteiaModManager
         async void Window_Loaded(object sender, RoutedEventArgs e)
         {
             await Refresh();
-            var newest = addons.LoadFeed();
-            var download = await ModList.Download();
-            online = download != null;
-            if (online) list = download;
-            TellAboutList();
-            await Refresh();
-            await newest;
-            ShowAddons();
+            await LoadFeed();
         }
 
-        void TellAboutList()
+        async void Window_Activated(object sender, EventArgs e)
         {
-            Tell(online ? T("Mod list from {0}.", list.Updated) : T("The online mod list can't be reached. This one is from {0}.", list.Updated));
-            ManagerUpdate.Inlines.Clear();
-            if (Versions.Compare(Web.ManagerVersion, list.ManagerVersion) < 0 && list.ManagerPage != null)
-                ManagerUpdate.Inlines.Add(T("Version {0} of this manager is out", list.ManagerVersion));
+            if (!IsLoaded) return;
+            if (work.CurrentCount > 0) await Refresh();
+            // the manager can stay open for days, and the first try can fail
+            if (sinceFeed.Elapsed > TimeSpan.FromMinutes(5)) await LoadFeed();
+        }
+
+        /// <summary>New addons come by themselves. For updates the player has to open ModDB's list, see Look_Click.</summary>
+        async Task LoadFeed()
+        {
+            sinceFeed.Reset();          // it stands still until this is over, so there is only one at a time
+            int before = addons.Changes;
+            await addons.LoadFeed();
+            sinceFeed.Start();
+            if (addons.Changes != before && work.CurrentCount > 0) await Refresh();
+        }
+
+        /// <summary>The manager itself, as if it were one of the mods.</summary>
+        static Mod Myself()
+        {
+            var file = Assembly.GetExecutingAssembly().Location;
+            var me = new Mod { Path = file, Plugins = new List<Plugin> { new Plugin { File = file, Guid = "", Name = "", Version = Web.ManagerVersion } } };
+            me.ReadTime();
+            return me;
         }
 
         void Window_Closing(object sender, CancelEventArgs e)
@@ -130,7 +144,7 @@ namespace PeripeteiaModManager
             ShowLanguage();
             ShowHint();
             if (OutsideTitle.Text != "") ShowOutside();
-            if (StatusText.Text != "" && work.CurrentCount > 0 && Progress.Visibility != Visibility.Visible) TellAboutList();
+            if (work.CurrentCount > 0 && Progress.Visibility != Visibility.Visible) Tell("");
             shown = null;
             await Refresh();
         }
@@ -162,20 +176,27 @@ namespace PeripeteiaModManager
             OpenFolderButton.Visibility = game == null ? Visibility.Collapsed : Visibility.Visible;
             ShowNotice();
 
-            var now = list.GetHashCode() + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
+            // ModDB's list only opens in this window, so without a browser in it nobody can look for updates here
+            bool canLook = !outside;
+            var last = addons.Looked;
+            string lastLook = last is DateTime time ? T("Last checked: {0}", time.Date == DateTime.Today ? time.ToString("t", Now.Culture) : Day(time)) : T("Not checked yet");
+
+            var now = addons.Changes + "|" + canLook + lastLook + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version + m.Main.Md5).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
             if (now == shown) return;
             shown = now;
 
             var rows = new List<ModRow>();
-            var missing = new List<ListedMod>(list.Mods);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var mod in installed.OrderByDescending(m => m.On).ThenByDescending(m => m.Main.Version, Comparer<string>.Create(Versions.Compare)))
             {
-                var listed = list.Find(mod);
-                missing.Remove(listed);
-                rows.Add(new ModRow(mod, listed, list.GameUpdate, !seen.Add(mod.Main.Guid)));
+                bool second = !seen.Add(mod.Main.Guid);
+                var addon = second ? null : addons.Of(mod);
+                rows.Add(new ModRow(mod, addon, addon?.AgeOf(mod, addons.PackOf(mod)) ?? Age.Unknown, second));
             }
-            rows.AddRange(missing.Select(m => new ModRow(null, m, list.GameUpdate, false)));
+            mine = rows.Where(r => seen.Remove(r.Mod.Main.Guid)).Select(r => r.Mod).ToList();
+            // a collection of skins doesn't have a line of its own while it's up to date, only its skins do
+            foreach (var addon in addons.Offered.Except(rows.Select(r => r.Addon)).ToList())
+                if (addon.AgeOf(installed, skins) is var age && age != Age.Current) rows.Add(new ModRow(null, addon, age));
 
             var lines = new List<object>();
             foreach (var group in new[] { ModRow.Updates, ModRow.Installed, ModRow.More })
@@ -191,36 +212,42 @@ namespace PeripeteiaModManager
                     });
                     lines.AddRange(skins.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).Select(s => new SkinRow { Skin = s, Works = wardrobe != null && wardrobe.On }));
                 }
-                if (part.Count == 0) continue;
-                lines.Add(new Heading { Text = group, Count = part.Count });
+                var heading = new Heading { Text = group, Count = part.Count };
+                if (group == ModRow.Updates && canLook && mine.Count > 0)
+                {
+                    heading.Note = lastLook;
+                    heading.Matters = last == null || DateTime.Now - last > TimeSpan.FromDays(1);
+                    heading.Button = T("Check for updates");
+                }
+                if (group == ModRow.More && canLook && last == null) heading.Button = T("Show all");     // the feed only has the newest
+                if (part.Count == 0 && heading.Button == null) continue;
+                lines.Add(heading);
                 lines.AddRange(part);
             }
             Rows.ItemsSource = lines;
             Rows.UpdateLayout();            // PlayPictures looks at where the lines are
-            ShowAddons();
-        }
-
-        /// <summary>Gives every line what the manager knows about its mod from ModDB: the picture, the summary, who made it and the page.</summary>
-        void ShowAddons()
-        {
-            foreach (var row in Rows.Items.OfType<ModRow>())
-            {
-                row.Addon = addons.Find(row.Listed?.Page, row.Mod?.Main.Guid, row.Title);
-                _ = ShowPicture(row);
-            }
+            foreach (var row in rows) _ = ShowPicture(row);
             PlayPictures();
+            ShowManagerUpdate();
         }
 
         async Task ShowPicture(ModRow row)
         {
-            var address = row.PictureAddress;
+            var address = row.Addon?.Picture;
             if (address == null) return;
             if (!pictures.TryGetValue(address, out var loading)) pictures[address] = loading = Picture.Load(address);
-            var picture = await loading;
-            if (picture == null) pictures.Remove(address);      // tries again when the list is drawn the next time
-            if (address != row.PictureAddress) return;          // ModDB has another one by now
-            row.Picture = picture;
+            row.Picture = await loading;
+            if (row.Picture == null) pictures.Remove(address);      // tries again when the list is drawn the next time
             PlayPictures();
+        }
+
+        void ShowManagerUpdate()
+        {
+            var page = addons.At(ModDB.Manager);
+            var age = page?.AgeOf(me);
+            ManagerUpdate.Inlines.Clear();
+            if (age == Age.Changed) ManagerUpdate.Inlines.Add(T("This manager was updated on ModDB ({0})", Day(page.ChangedTime.Value.ToLocalTime())));
+            else if (age == Age.Outdated) ManagerUpdate.Inlines.Add(T("Version {0} of this manager is out", page.Version));
         }
 
         /// <summary>Animated pictures only move where the player can see them, so the manager does nothing while the game runs.</summary>
@@ -296,10 +323,10 @@ namespace PeripeteiaModManager
         }
 
         /// <summary>Unpacks a file and installs it. Any mod for Peripeteia will do, it only asks when something about the file is odd.</summary>
-        /// <param name="wanted">The mod whose page it was downloaded from.</param>
+        /// <param name="wanted">The addon that the player was about to get.</param>
         /// <param name="page">The page from which the manager downloaded it. It cleans up such a file. null when it's the player's own.</param>
-        /// <param name="arrived">The manager found it in the downloads folder. It could come from anywhere.</param>
-        async Task InstallFile(string file, ListedMod wanted = null, string page = null, bool arrived = false)
+        /// <param name="arrived">The manager found it in the downloads folder. It could come from anywhere, so it only takes what was wanted without a question.</param>
+        async Task InstallFile(string file, Addon wanted = null, string page = null, bool arrived = false)
         {
             await Task.Yield();     // lets the browser or Explorer go on before a question opens
             if (!HaveGame()) { Tell(T("Nothing was installed.")); return; }
@@ -313,19 +340,30 @@ namespace PeripeteiaModManager
                 {
                     var present = await Task.Run(() => Mod.In(target));
                     bool pack = package.Mods.Count > 1;
+                    var md5 = await Task.Run(() => File.Exists(file) ? Package.Md5(file) : null);       // it can be a folder
+                    var from = addons.Source(md5, page);
                     var doubts = new List<string>();
-                    if (arrived && !package.Mods.Any(m => m.Has(wanted?.Guid)))
-                        doubts.Add(T("{0} is new in your downloads folder. In it: {1}.", Path.GetFileName(file), package.Contents));
+                    if (arrived && from == null)
+                    {
+                        var known = package.Mods.Select(addons.Of).Where(a => a != null).ToList();
+                        bool expected = wanted != null && (known.Contains(wanted) || KnownAddons.IsNameOf(wanted, file));
+                        if (expected || known.Count == 0) from = wanted;
+                        if (!expected) doubts.Add(T("{0} is new in your downloads folder. In it: {1}.", Path.GetFileName(file), package.Contents));
+                    }
                     var stays = await Task.Run(() => package.KeepNewer(present));
-                    doubts.AddRange(package.Doubts(present, await Task.Run(target.Classes), wanted, file));
+                    doubts.AddRange(package.Doubts(present, await Task.Run(target.Classes)));
                     if (doubts.Count > 0 && !AskWindow.Ask(this, T("Install this file?"), string.Join("\n\n", doubts.Concat(stays)), T("Install")))
                         Tell(T("Nothing was installed."));
                     else
                     {
                         Tell(string.Join(" ", stays.Prepend(await Task.Run(() => package.Install(target)))));
-                        addons.Installed(package.Mods.Where(m => list.Find(m) == null), page, pack);
-                        shown = null;       // even the same version can have a picture now
-                        if (wanted != null && wanted == this.wanted && package.Mods.Any(m => m.Has(wanted.Guid))) ModsTab.IsChecked = true;
+                        addons.Installed(from, md5, package.Mods, package.SkinFolders, pack);
+                        if (from != null && from == wanted && from == this.wanted)
+                        {
+                            this.wanted = null;     // it's here now
+                            SayUsual();
+                            ModsTab.IsChecked = true;
+                        }
                         skinsWait = package.Skins.Count > 0 && Skin.WardrobeIn(await Task.Run(() => Mod.In(target))) == null;
                     }
                 }
@@ -342,11 +380,10 @@ namespace PeripeteiaModManager
             finally { work.Release(); }
             await Refresh();
 
-            var wardrobe = list.Mods.FirstOrDefault(m => m.Guid == Skin.Wardrobe);
-            if (!skinsWait || wardrobe == null || toldAboutWardrobe) return;
+            if (!skinsWait || toldAboutWardrobe) return;
             toldAboutWardrobe = true;
             if (AskWindow.Ask(this, T("The skins need a mod"), T("The skins are installed, but only the mod Marie's Wardrobe can show them, and you don't have it yet."), T("Get it on ModDB"), T("Not now")))
-                await OpenPage(wardrobe);
+                await OpenPage(addons.Wardrobe());
         }
 
         async Task Change(Func<string> change)
@@ -372,10 +409,10 @@ namespace PeripeteiaModManager
 
         async void Get_Click(object sender, RoutedEventArgs e)
         {
-            if (HaveGame()) await OpenPage(RowOf(sender).Listed);
+            if (HaveGame()) await OpenPage(RowOf(sender).Addon);
         }
 
-        async void Page_Click(object sender, RoutedEventArgs e) => await OpenPage(RowOf(sender).OnModDB);
+        async void Page_Click(object sender, RoutedEventArgs e) => await OpenPage(RowOf(sender).Addon);
 
         async void Switch_Changed(object sender, RoutedEventArgs e)
         {
@@ -519,7 +556,11 @@ namespace PeripeteiaModManager
             await Refresh();
         }
 
-        void ManagerUpdate_Click(object sender, RoutedEventArgs e) => OpenOutside(list.ManagerPage);
+        async void ManagerUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (outside) OpenOutside(ModDB.Manager);
+            else await OpenPage(addons.At(ModDB.Manager));
+        }
 
         /// <summary>Opens a web page in the player's own browser.</summary>
         static void OpenOutside(string address)

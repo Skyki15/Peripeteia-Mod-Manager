@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,9 +16,10 @@ namespace PeripeteiaModManager
 {
     /// <summary>
     /// ModDB inside the window. This is a normal browser (Microsoft Edge WebView2, part of Windows): the player reads the page
-    /// and clicks its download button. The manager takes the finished file, closes ModDB's download window and remembers which
-    /// addons were on the page, with their pictures and summaries. Apart from that it never clicks or reads anything there, and it
-    /// opens no page by itself. Ads are not blocked: they pay for ModDB.
+    /// and clicks its download button. The manager takes the finished file, closes ModDB's download window and remembers what
+    /// the page says about addons. That's also how it finds updates: ModDB's list has the time of every addon's last change.
+    /// Apart from that it never clicks or reads anything there, and it only opens a page after a click.
+    /// Ads are not blocked: they pay for ModDB.
     /// On Linux there is no WebView2. There ModDB opens in the player's own browser, see the end of this file.
     /// </summary>
     public partial class MainWindow
@@ -25,24 +27,26 @@ namespace PeripeteiaModManager
         WebView2 web;
         Task<bool> browser;             // starting, or started
         string next;                    // the page to open
-        ListedMod wanted;               // the mod whose page was opened from the list
+        Addon wanted;                   // the one whose page was opened from the list
+        bool looking;                   // for updates. As soon as ModDB's list is there, the mods come back
         string opened;                  // the page that is open, or was before ModDB's waiting page
         Func<string> hint = () => "";   // the line above the page
         readonly Dictionary<string, Loading> downloads = new Dictionary<string, Loading>();     // by address
         // The browser takes several hundred megabytes, so it closes when nobody has looked at it for a while.
         readonly DispatcherTimer unused = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
 
-        /// <summary>A file on its way, with the mod and the page that were open at the click.</summary>
+        /// <summary>A file on its way, with the page that was open at the click.</summary>
         sealed class Loading
         {
             public CoreWebView2DownloadOperation Download;
-            public ListedMod Mod;
+            public Addon Wanted;
             public string Page;
         }
 
         void ModsTab_Checked(object sender, RoutedEventArgs e)
         {
             if (!IsInitialized) return;
+            looking = false;
             ShowTab();
             unused.Start();
         }
@@ -65,15 +69,36 @@ namespace PeripeteiaModManager
             PlayPictures();
         }
 
-        async Task OpenPage(ListedMod mod)
+        async Task OpenPage(Addon addon)
         {
-            wanted = mod;
-            next = mod.Page;
-            hint = () => T("Scroll down and click the red \"Download Now\" button. The manager installs {0} when the download is done.", mod.Name);
-            ShowHint();
+            wanted = addon;
+            next = addon.Page;
+            if (addon.IsManager) Say(() => T("Scroll down and click the red \"Download Now\" button. Then close this manager, unpack the new one and start it."));
+            else Say(() => T("Scroll down and click the red \"Download Now\" button. The manager installs {0} when the download is done.", addon.Name));
             if (PageTab.IsChecked == true) await Browse();
             else PageTab.IsChecked = true;      // that opens it
         }
+
+        /// <summary>
+        /// Looks for updates: opens ModDB's list, and the manager reads it like every other page here. One click for all mods.
+        /// The manager can't do this by itself, because ModDB doesn't answer programs.
+        /// </summary>
+        void Look_Click(object sender, RoutedEventArgs e)
+        {
+            looking = true;
+            wanted = null;
+            next = ModDB.Updates;
+            Say(() => T("Looking for updates on ModDB..."));
+            PageTab.IsChecked = true;
+        }
+
+        void Say(Func<string> text)
+        {
+            hint = text;
+            ShowHint();
+        }
+
+        void SayUsual() => Say(() => T("Download any Peripeteia mod or skin here and the manager installs it."));
 
         void ShowHint() => Hint.Text = hint();
 
@@ -88,8 +113,7 @@ namespace PeripeteiaModManager
             {
                 if (browser != null) return;    // back to the page that was open before
                 next = ModDB.Addons;
-                hint = () => T("Download any Peripeteia mod or skin here and the manager installs it.");
-                ShowHint();
+                SayUsual();
             }
             if (await (browser ?? (browser = StartBrowser())))
             {
@@ -99,9 +123,10 @@ namespace PeripeteiaModManager
             }
             if (outside) return;                            // another click has noticed it already
             outside = true;
-            if (next == ModDB.Addons) next = null;          // only the tab was clicked, that shouldn't open another window
+            if (next == ModDB.Addons || looking) next = null;       // no certain page was wanted, so that shouldn't open another window
             ShowTab();
             BrowseOutside();
+            await Refresh();                                // without the button that looks for updates
         }
 
         async Task<bool> StartBrowser()
@@ -128,6 +153,11 @@ namespace PeripeteiaModManager
             core.HistoryChanged += (s, e) => BackButton.IsEnabled = core.CanGoBack;
             core.SourceChanged += (s, e) => { if (!ModDB.IsWaitingPage(core.Source)) opened = core.Source; };
             core.DOMContentLoaded += Page_Loaded;
+            core.NavigationCompleted += (s, e) =>
+            {
+                if (looking && !e.IsSuccess && e.HttpStatusCode == 0 && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                    Say(() => T("ModDB can't be reached, so there may be updates that the manager doesn't know about."));
+            };
             core.NavigationStarting += Page_Opening;
             core.NewWindowRequested += Page_WantsWindow;
             core.DownloadStarting += Download_Starting;
@@ -175,15 +205,39 @@ namespace PeripeteiaModManager
             if (e.IsUserInitiated) Leave(e.Uri);
         }
 
-        /// <summary>The addons on the page that the player has just opened: that's how their mods get pictures, without loading anything for it.</summary>
+        /// <summary>Reads the page that the player has just opened.</summary>
         async void Page_Loaded(object sender, CoreWebView2DOMContentLoadedEventArgs e)
         {
             var core = (CoreWebView2)sender;
             try
             {
-                if (ModDB.Owns(core.Source) && addons.LearnPage(await core.ExecuteScriptAsync(KnownAddons.Script))) ShowAddons();
+                var address = core.Source;
+                if (!ModDB.Owns(address)) return;
+                // after a click on "back" the browser can show a page that it has kept, and that one may be old
+                var page = Json.Read<string>(await core.ExecuteScriptAsync("performance.getEntriesByType('navigation')[0]?.type == 'back_forward' ? null : document.documentElement.outerHTML"));
+                if (page == null) return;
+                bool hasChanges = addons.LearnPage(address, page);
+                if (work.CurrentCount > 0)
+                {
+                    await Refresh();
+                    addons.Remember(mine);
+                }
+                if (hasChanges && looking)
+                {
+                    SayUsual();
+                    ModsTab.IsChecked = true;
+                }
+                else if (wanted != null && addons.At(address) == wanted && Has(wanted)) Say(() => T("You already have the newest version of {0}.", wanted.Name));
             }
             catch (Exception problem) { Store.Log("Reading the page: " + problem.Message); }    // for example because the browser has just closed
+        }
+
+        /// <summary>The player has the file that is on the addon's page now, or a newer one.</summary>
+        bool Has(Addon addon)
+        {
+            var row = Rows.Items.OfType<ModRow>().FirstOrDefault(r => r.Addon == addon);
+            var age = addon.IsManager ? addon.AgeOf(me) : row == null ? Age.Current : row.Age;     // skins that are up to date have no line for their addon
+            return age == Age.Current || age == Age.Newer;
         }
 
         void Page_WantsWindow(object sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -219,7 +273,7 @@ namespace PeripeteiaModManager
             if (ModDB.Owns(page) && ModDB.Owns(e.DownloadOperation.Uri) && Package.CanOpen(name))
             {
                 e.ResultFilePath = Store.NewDownload(name);
-                Follow(name, new Loading { Download = e.DownloadOperation, Mod = again ? before.Mod : wanted, Page = again ? before.Page : opened ?? page });
+                Follow(name, new Loading { Download = e.DownloadOperation, Wanted = again ? before.Wanted : wanted, Page = again ? before.Page : opened ?? page });
             }
             else
             {
@@ -255,7 +309,7 @@ namespace PeripeteiaModManager
                 if (!Current() || download.State == CoreWebView2DownloadState.InProgress) return;
                 downloads.Remove(address);
                 if (downloads.Count == 0) HideProgress();
-                if (download.State == CoreWebView2DownloadState.Completed) await InstallFile(download.ResultFilePath, file.Mod, file.Page);
+                if (download.State == CoreWebView2DownloadState.Completed) await InstallFile(download.ResultFilePath, file.Wanted, file.Page);
                 else
                 {
                     Store.Log($"Download of {name}: {download.InterruptReason}");
@@ -298,8 +352,7 @@ namespace PeripeteiaModManager
             OutsideTitle.Text = wanted?.Name ?? T("ModDB opens in your own browser");
             OutsideText.Text = (wanted == null ? T("Download any Peripeteia mod or skin there.") : T("The page is open in your browser. Scroll down there and click the red \"Download Now\" button."))
                 + "\n\n" + (folder == null ? T("When the download is done, drag the file into this window.")
-                    : (wanted == null ? T("The manager waits for the file in {0} and asks if it should install it.", folder) : T("The manager waits for the file in {0} and installs it.", folder))
-                      + " " + T("If your browser saves it somewhere else, drag it into this window or click \"Install a file...\"."))
+                    : (wanted == null ? T("The manager waits for the file in {0} and asks if it should install it.", folder) : T("The manager waits for the file in {0} and installs it.", folder)) + " " + T("If your browser saves it somewhere else, drag it into this window or click \"Install a file...\"."))
                 + (Linux.Here ? "" : "\n\n" + T("The browser in this window didn't start. It needs Microsoft Edge WebView2, which is normally part of Windows."));
             AgainButton.Visibility = wanted == null ? Visibility.Collapsed : Visibility.Visible;
             AddonsButton.Style = (Style)FindResource(wanted == null ? "Main" : (object)typeof(Button));
