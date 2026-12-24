@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 0.3.0
+Peripeteia Mod Manager 0.3.1
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -117,6 +117,9 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+0.3.1
+- Linux: a font that is easier to read.
+
 0.3.0
 - Runs on Linux, see LINUX above.
 - Without Microsoft Edge WebView2, ModDB opens in your own browser, and the

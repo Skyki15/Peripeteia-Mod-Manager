@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace PeripeteiaModManager
 {
@@ -28,6 +29,7 @@ namespace PeripeteiaModManager
                 AskWindow.Say(MainWindow, "Something went wrong", $"{problem.Exception.Message}\n\nThe details are in {Store.LogFile}");
                 problem.Handled = true;
             };
+            if (Linux.Here) Resources["Font"] = Resources["HeadFont"] = new FontFamily(Linux.Fonts);
             MainWindow = new MainWindow(Option("--game"));
             MainWindow.Show();
         }

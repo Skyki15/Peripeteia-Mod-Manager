@@ -32,6 +32,12 @@ namespace PeripeteiaModManager
         /// <summary>Without this Wine takes its own winhttp.dll instead of the one that starts BepInEx.</summary>
         public const string LaunchOptions = "WINEDLLOVERRIDES=\"winhttp=n,b\" %command%";
 
+        /// <summary>
+        /// The first of these that is there. The Windows fonts must not be in the list: Proton has a "Segoe UI" too, but that is
+        /// Times New Roman under another name. Arial comes with Proton and Tahoma with every Wine.
+        /// </summary>
+        public const string Fonts = "Noto Sans, Liberation Sans, Arial, DejaVu Sans, Tahoma";
+
         /// <summary>Does the same for a copy of the game that runs in the manager's Wine. Replaced in the tests, which run on Windows.</summary>
         public static Action LetBepInExStart = () =>
             Registry.SetValue(@"HKEY_CURRENT_USER\Software\Wine\AppDefaults\Peripeteia.exe\DllOverrides", "winhttp", "native,builtin");
