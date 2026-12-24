@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 1.1.0
+Peripeteia Mod Manager 1.0.0
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -129,13 +129,11 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
-1.1.0
+1.0.0
+- First release. The versions below were for testing.
 - The manager speaks twelve languages. The flag at the top right changes the
   language.
 - New button "Open game folder".
-
-1.0.0
-- First release. The versions below were for testing.
 - New icon.
 
 0.3.2
