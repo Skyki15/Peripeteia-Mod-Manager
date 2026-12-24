@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 0.3.2
+Peripeteia Mod Manager 1.0.0
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -118,6 +118,10 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+1.0.0
+- First release on ModDB. The versions below were for testing.
+- New icon.
+
 0.3.2
 - Linux: "Start game" also works when your Steam is a Snap or Flatpak package.
   If Steam isn't open, the manager says so.
