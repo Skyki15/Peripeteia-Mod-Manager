@@ -1,6 +1,6 @@
 # Peripeteia Mod Manager
 
-A Windows program that installs and updates mods for Peripeteia. The mods stay on ModDB: their pages open inside the manager, you click the download button there, and the manager puts the files where they belong.
+A program for Windows and Linux that installs and updates mods for Peripeteia. The mods stay on ModDB: their pages open inside the manager, you click the download button there, and the manager puts the files where they belong.
 
 - Shows which of your mods are outdated, and which ones haven't been tested with the newest game update yet.
 - Installs .zip, .7z and .rar files, from ModDB or by drag and drop. Your settings and your own files stay. If something goes wrong half way, everything is put back.
@@ -12,7 +12,7 @@ A Windows program that installs and updates mods for Peripeteia. The mods stay o
 
 ## Install
 
-Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It needs Windows 10 or 11, nothing else. See [README.txt](README.txt) for the guide.
+Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It needs Windows 10 or 11, nothing else. On Linux it runs in Wine, for example with Lutris. There ModDB opens in your own browser, and the manager waits for the file in your downloads folder. See [README.txt](README.txt) for the guide.
 
 ## The mod list
 

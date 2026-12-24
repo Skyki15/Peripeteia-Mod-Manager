@@ -4,6 +4,8 @@ using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -14,6 +16,7 @@ namespace PeripeteiaModManager
     /// ModDB inside the window. This is a normal browser (Microsoft Edge WebView2, part of Windows): the player reads the page
     /// and clicks its download button. The manager takes the finished file and closes ModDB's download window. Apart from that it
     /// never clicks or reads anything on the page. Ads are not blocked: they pay for ModDB.
+    /// On Linux there is no WebView2. There ModDB opens in the player's own browser, see the end of this file.
     /// </summary>
     public partial class MainWindow
     {
@@ -28,20 +31,26 @@ namespace PeripeteiaModManager
         void ModsTab_Checked(object sender, RoutedEventArgs e)
         {
             if (!IsInitialized) return;
-            PageView.Visibility = Visibility.Collapsed;
-            ModsView.Visibility = Visibility.Visible;
-            PlayPictures();
+            ShowTab();
             unused.Start();
         }
 
         async void PageTab_Checked(object sender, RoutedEventArgs e)
         {
-            ModsView.Visibility = Visibility.Collapsed;
-            PageView.Visibility = Visibility.Visible;
-            PlayPictures();
+            ShowTab();
             unused.Stop();
             await Task.Yield();         // a message opened from inside this event would hang for screen readers
             await Browse();
+        }
+
+        void ShowTab()
+        {
+            Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+            bool mods = ModsTab.IsChecked == true;
+            ModsView.Visibility = Show(mods);
+            PageView.Visibility = Show(!mods && !outside);
+            OutsideView.Visibility = Show(!mods && outside);
+            PlayPictures();
         }
 
         async Task OpenPage(string address, ListedMod mod)
@@ -55,6 +64,11 @@ namespace PeripeteiaModManager
 
         async Task Browse()
         {
+            if (outside)
+            {
+                BrowseOutside();
+                return;
+            }
             if (next == null)
             {
                 if (browser != null) return;    // back to the page that was open before
@@ -67,13 +81,11 @@ namespace PeripeteiaModManager
                 next = null;
                 return;
             }
-            var address = next;
-            browser = null;
-            next = null;
-            ModsTab.IsChecked = true;
-            if (address != null && AskWindow.Ask(this, "ModDB can't open in this window",
-                    "The built-in browser didn't start. It needs Microsoft Edge WebView2, which is normally part of Windows.\n\nYou can open the page in your own browser instead: download the mod there and drag the file into this window.", "Open my browser"))
-                OpenOutside(address);
+            if (outside) return;                            // another click has noticed it already
+            outside = true;
+            if (next == ModDB.Addons) next = null;          // only the tab was clicked, that shouldn't open another window
+            ShowTab();
+            BrowseOutside();
         }
 
         async Task<bool> StartBrowser()
@@ -229,5 +241,59 @@ namespace PeripeteiaModManager
         void Reload_Click(object sender, RoutedEventArgs e) => web?.CoreWebView2?.Reload();
 
         void Outside_Click(object sender, RoutedEventArgs e) => OpenOutside(web?.CoreWebView2?.Source ?? ModDB.Addons);
+
+        // ---------------------------------------------------------------- the player's own browser
+
+        /// <summary>This window can't show ModDB. That's always so on Linux, and on a Windows without WebView2.</summary>
+        bool outside = Linux.Here;
+        Arrivals arrivals;              // the downloads folder
+        readonly DispatcherTimer look = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+
+        /// <summary>Opens the page, and from now on waits for new files in the downloads folder.</summary>
+        void BrowseOutside()
+        {
+            if (arrivals == null) arrivals = Arrivals.InUsualFolder();      // before the page opens, so that it knows which files are old
+            look.IsEnabled = arrivals != null;
+            if (next == null) wanted = null;
+            else OpenOutside(next);
+            next = null;
+
+            OutsideTitle.Text = wanted?.Name ?? "ModDB opens in your own browser";
+            OutsideText.Text = (wanted == null ? "Download any Peripeteia mod or skin there." : "The page is open in your browser. Scroll down there and click the red \"Download Now\" button.")
+                + (arrivals == null ? "\n\nWhen the download is done, drag the file into this window."
+                    : $"\n\nThe manager waits for the file in {Linux.Outside(arrivals.Folder)} and {(wanted == null ? "asks if it should install it" : "installs it")}. If your browser saves it somewhere else, drag it into this window or click \"Install a file...\".")
+                + (Linux.Here ? "" : "\n\nThe browser in this window didn't start. It needs Microsoft Edge WebView2, which is normally part of Windows.");
+            AgainButton.Visibility = wanted == null ? Visibility.Collapsed : Visibility.Visible;
+            AddonsButton.Style = (Style)FindResource(wanted == null ? "Main" : (object)typeof(Button));
+        }
+
+        async void Look_Tick(object sender, EventArgs e)
+        {
+            if (ComponentDispatcher.IsThreadModal) return;      // one question at a time
+            look.Stop();
+            foreach (var file in await Task.Run(arrivals.Look))
+            {
+                var name = Path.GetFileName(file);
+                if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    Tell($"{name} is new in your downloads folder. If it's a mod, {(Linux.Here ? "unpack it and drag the folder" : "drag it")} into this window.");
+                else if (!await Task.Run(() => Package.MayHaveMod(file)))
+                    Tell($"{name} is new in your downloads folder, but there is no mod or skin in it.");
+                else
+                {
+                    if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                    Activate();
+                    await InstallFile(file, wanted, arrived: true);
+                }
+            }
+            look.Start();
+        }
+
+        void Again_Click(object sender, RoutedEventArgs e) => OpenOutside(wanted.Page);
+
+        void Addons_Click(object sender, RoutedEventArgs e)
+        {
+            BrowseOutside();            // no longer waits for a certain mod
+            OpenOutside(ModDB.Addons);
+        }
     }
 }

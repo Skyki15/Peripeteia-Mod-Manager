@@ -14,6 +14,10 @@
         <SolidColorBrush x:Key="Dim" Color="#94AD99" />
         <SolidColorBrush x:Key="Amber" Color="#FFD466" />
 
+        <!-- Linux has none of the Windows fonts. Tahoma comes with Wine. -->
+        <FontFamily x:Key="Font">Segoe UI, Noto Sans, Liberation Sans, DejaVu Sans, Tahoma</FontFamily>
+        <FontFamily x:Key="HeadFont">Bahnschrift, Segoe UI, Noto Sans, Liberation Sans, DejaVu Sans, Tahoma</FontFamily>
+
         <Style x:Key="Focus">
             <Setter Property="Control.Template">
                 <Setter.Value>

@@ -65,10 +65,15 @@ namespace PeripeteiaModManager
         {
             var steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string
                      ?? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
-            if (steam == null) yield break;
-            yield return steam.Replace('/', '\\');
-            foreach (Match m in Regex.Matches(ReadText(Path.Combine(steam, "steamapps", "libraryfolders.vdf")), "\"path\"\\s+\"([^\"]+)\""))
-                yield return m.Groups[1].Value.Replace(@"\\", @"\");
+            foreach (var folder in Linux.SteamFolders().Concat(steam == null ? new string[0] : new[] { steam.Replace('/', '\\') }))
+            {
+                yield return folder;
+                foreach (Match m in Regex.Matches(ReadText(Path.Combine(folder, "steamapps", "libraryfolders.vdf")), "\"path\"\\s+\"([^\"]+)\""))
+                {
+                    var library = Linux.InWine(m.Groups[1].Value.Replace(@"\\", @"\"));
+                    if (library.IndexOfAny(Path.GetInvalidPathChars()) < 0) yield return library;
+                }
+            }
         }
 
         static string ReadText(string file)
@@ -102,9 +107,18 @@ namespace PeripeteiaModManager
             }
         }
 
+        /// <summary>The Linux Steam runs its games in a Wine of their own (Proton), where the manager can't change anything.</summary>
+        public bool IsInLinuxSteam => Linux.Here && Starter.StartsWith("steam:") && !Folder.StartsWith(Linux.OwnDrive, StringComparison.OrdinalIgnoreCase);
+
         public void Start()
         {
             if (IsRunning()) throw new UserError("Peripeteia is running already.");
+            if (IsInLinuxSteam)
+            {
+                Linux.Open(Starter);
+                return;
+            }
+            if (Linux.Here) Linux.LetBepInExStart();
             Process.Start(new ProcessStartInfo(Starter) { UseShellExecute = true, WorkingDirectory = Folder })?.Dispose();
         }
 

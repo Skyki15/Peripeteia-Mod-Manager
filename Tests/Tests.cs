@@ -23,9 +23,15 @@ namespace PeripeteiaModManager.Tests
                 System.Threading.Thread.Sleep(20000);
                 return 0;
             }
-            root = Path.Combine(Path.GetTempPath(), "pmm-tests");
+            if (AppDomain.CurrentDomain.FriendlyName == "winebrowser.exe")    // and another one as the program that hands addresses to Linux
+            {
+                File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "opened.txt"), string.Join("|", args));
+                return 0;
+            }
+            root = Path.Combine(Path.GetTempPath(), "pmm-tests" + string.Concat(args));      // so that several can run at the same time
             if (Directory.Exists(root)) FileSwap.DeleteFolder(root);
             Store.Open(Path.Combine(root, "data"));
+            Linux.Here = false;         // even when the tests themselves run in Wine, see OnLinux
             Trash.Put = path => { if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path); };
 
             var tests = typeof(Tests).GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
@@ -189,6 +195,7 @@ namespace PeripeteiaModManager.Tests
             Same("A/A.dll", Files("BepInEx/plugins"));
             Write("bad.rar", "not a rar");
             Fails(() => Install(At("bad.rar")), "7-Zip or WinRAR");
+            OnLinux(() => Fails(() => Install(At("new.7z")), "files on Linux"));
         }
 
         static void Test_Install_two_mods_in_one_file()
@@ -675,6 +682,187 @@ namespace PeripeteiaModManager.Tests
                 Is(!ModDB.Owns(other) && !ModDB.IsPage(other) && !ModDB.IsWaitingPage(other), $"does not belong to ModDB: {other}");
             Is(ModDB.IsWaitingPage("https://www.moddb.com/addons/start/322756?referer=x"), "waiting page");
             Is(!ModDB.IsWaitingPage(ModDB.Addons + "/x?a=/start/") && !ModDB.IsPage("http://www.moddb.com/"), "no waiting page, no safe page");
+        }
+
+        static void Test_New_downloads()
+        {
+            Write("downloads/old.zip", "x");
+            var arrivals = new Arrivals(At("downloads"));
+            string Look() => string.Join(" ", arrivals.Look().Select(Path.GetFileName));
+            Same("", Look());
+            Write("downloads/new.zip", "half");
+            Write("downloads/reserved.zip", "");            // Firefox does that
+            Write("downloads/new2.zip.part", "x");
+            Write("downloads/picture.png", "x");
+            Write("downloads/folder.zip/x", "x");
+            Same("", Look());                               // it could still be growing
+            Write("downloads/new.zip", "the whole file");
+            Same("", Look());
+            Same("new.zip", Look());
+            Same("", Look());                               // only once
+            File.Move(At("downloads/new2.zip.part"), At("downloads/new2.zip"));
+            Same("", Look());
+            Same("new2.zip", Look());
+            Write("downloads/old.zip", "another version");
+            Same("", Look());
+            Same("old.zip", Look());
+            using (var writer = File.Open(At("downloads/a.7z"), FileMode.Create, FileAccess.Write, FileShare.Read))
+            {
+                writer.WriteByte(1);
+                writer.Flush();
+                Same("", Look() + Look() + Look());         // somebody is still writing it
+            }
+            Same("a.7z", Look() + Look());                  // Windows may only tell the final size now
+            FileSwap.DeleteFolder(At("downloads"));
+            Same("", Look());
+            Write("downloads/b.RAR", "x");
+            Same("", Look());
+            Same("b.RAR", Look());
+            bool threw = false;
+            try { new Arrivals(At("nowhere")); } catch (System.ComponentModel.Win32Exception) { threw = true; }
+            Is(threw, "that folder doesn't exist");
+            Is(Arrivals.InUsualFolder() != null, "the downloads folder of this PC");
+        }
+
+        static void Test_Looking_into_a_download()
+        {
+            Plugin("a/A.dll", "a", "1");
+            Plugin("b/My mod/BepInEx/plugins/B/B.dll", "b", "1");
+            Write("c/bepinex/plugins/Guns/ak.txt", "ak");
+            MakeSkin("d/Red", "Red");
+            Loader("e/");
+            foreach (var mod in "abcde") Is(Package.MayHaveMod(Zip(mod.ToString())), $"there is something for the game in {mod}");
+            Is(Package.MayHaveMod(Zip("b2".Also(_ => Plugin("b2/BepInEx/plugins/B/B.dll", "b", "1")), n => n.Replace('/', '\\'))), "made by an old Windows tool");
+            Write("f/program.dll", "something else");
+            Write("f/readme.txt", "How to install BepInPlugin");
+            Is(!Package.MayHaveMod(Zip("f")), "another program");
+            Write("g.zip", "not a zip");
+            Is(!Package.MayHaveMod(At("g.zip")) && !Package.MayHaveMod(At("nowhere.zip")), "nothing to look into");
+
+            Plugin("all/BepInEx/plugins/A/A.dll", "a", "1.0", "Slide");
+            Write("all/BepInEx/plugins/Guns/ak.txt", "ak");
+            MakeSkin("all/BepInEx/plugins/MariesWardrobe/Skins/Red", "Red");
+            using (var package = Package.Open(Zip("all"))) Same("Slide 1.0, the skin Red, files for Guns", package.Contents);
+            using (var package = Package.Open(At("e.zip"))) Same("BepInEx", package.Contents);
+            for (int i = 0; i < 4; i++) MakeSkin("skins/" + i, "Skin " + i);
+            using (var package = Package.Open(Zip("skins"))) Same("4 skins", package.Contents);
+        }
+
+        // ---------------------------------------------------------------- Linux
+
+        /// <summary>Pretends that this is Wine. The folder "linux" is what Linux calls /</summary>
+        static void OnLinux(Action test)
+        {
+            Linux.Here = true;
+            Linux.Root = At("linux");
+            Linux.Home = At("linux/home/marie");
+            Linux.OwnDrive = "none";
+            try { test(); }
+            finally
+            {
+                Linux.Here = false;
+                Linux.Root = "Z:";
+                Linux.Home = null;
+                Linux.OwnDrive = "C:";
+            }
+        }
+
+        const string Manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"1437760\"\n\t\"installdir\"\t\t\"Peripeteia\"\n}\n";
+
+        static void Test_Linux_paths()
+        {
+            Same(@"Z:\home\marie", Linux.HomeFrom(@"\??\Z:\home\marie"));
+            foreach (var other in new[] { null, "", @"\??\unix\home\marie", "/home/marie" }) Is(Linux.HomeFrom(other) == null, $"no folder: {other}");
+            Same(@"Z:\mnt\My games", Linux.InWine("/mnt/My games"));
+            Same(@"D:\Games", Linux.InWine(@"D:\Games"));
+            Same(@"Z:\Games", Linux.Outside(@"Z:\Games"));       // on Windows it's a drive like any other
+            Same("Recycle Bin", Trash.Name);
+            OnLinux(() =>
+            {
+                Same("/home/marie", Linux.Outside(Linux.Home));
+                Same(@"C:\windows", Linux.Outside(@"C:\windows"));
+                Same("trash", Trash.Name);
+            });
+        }
+
+        static void Test_Linux_finds_the_game()
+        {
+            string Library(string path) => $"\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{path}\"\n\t\t\"label\"\t\t\"\"\n\t}}\n";
+            Write("linux/home/marie/.local/share/Steam/steamapps/libraryfolders.vdf",
+                "\"libraryfolders\"\n{\n" + Library("/home/marie/.local/share/Steam") + Library("/mnt/a|b") + Library("/mnt/My games") + "}\n");
+            Write("linux/mnt/My games/steamapps/appmanifest_1437760.acf", Manifest);
+            Write("linux/mnt/My games/steamapps/common/Peripeteia/Peripeteia.exe", "game");
+            OnLinux(() =>
+            {
+                Same("/mnt/My games/steamapps/common/Peripeteia", Linux.Outside(Game.Find(null).Folder));
+                Is(Game.Find(null).IsInLinuxSteam, "it belongs to the Linux Steam");
+                FileSwap.DeleteFolder(At("linux/mnt"));
+                Write("linux/home/marie/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Peripeteia/Peripeteia.exe", "game");
+                Same("/home/marie/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Peripeteia", Linux.Outside(Game.Find(null).Folder));
+                Same(game.Folder, Game.Find(game.Folder).Folder);       // the player's own choice comes first
+            });
+        }
+
+        static void Test_Linux_starts_the_game()
+        {
+            Write("linux/games/steamapps/appmanifest_1437760.acf", Manifest);
+            Write("linux/games/steamapps/common/Peripeteia/Peripeteia.exe", "game");
+            File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, At("winebrowser.exe"));
+            string opener = Linux.Opener;
+            var let = Linux.LetBepInExStart;
+            Linux.Opener = At("winebrowser.exe");
+            Linux.LetBepInExStart = () => throw new UserError("BepInEx may start");
+            try
+            {
+                var steam = new Game(At("linux/games/steamapps/common/Peripeteia"));
+                Is(!steam.IsInLinuxSteam, "this is Windows");
+                OnLinux(() =>
+                {
+                    steam.Start();
+                    for (int i = 0; i < 100 && !(File.Exists(At("opened.txt")) && File.ReadAllText(At("opened.txt")) != ""); i++) System.Threading.Thread.Sleep(50);
+                    Same("steam://rungameid/1437760", File.ReadAllText(At("opened.txt")));
+                    Loader("bep/");
+                    using (var package = Package.Open(Zip("bep"))) Is(package.Install(steam).Contains("one more step"), "should point to the launch option");
+                    Is(steam.CheckLoader() == PeripeteiaModManager.Loader.NeverStarted, "never started");
+
+                    // any other copy runs in the manager's own Wine, and so does a Windows Steam in there
+                    Fails(() => game.Start(), "BepInEx may start");
+                    Is(Install(At("bep.zip")).Contains("Start the game once"), "needs nothing else");
+                    Linux.OwnDrive = At("").Substring(0, 2);
+                    Is(!steam.IsInLinuxSteam, "a Windows Steam");
+                    Fails(() => steam.Start(), "BepInEx may start");
+                });
+            }
+            finally
+            {
+                Linux.Opener = opener;
+                Linux.LetBepInExStart = let;
+            }
+        }
+
+        static void Test_Linux_downloads_folder()
+        {
+            string Downloads() => Linux.Downloads() is string folder ? Linux.Outside(folder) : "none";
+            void Make(string folder) => Directory.CreateDirectory(At("linux/home/marie/" + folder));
+            const string names = "linux/home/marie/.config/user-dirs.dirs";
+            OnLinux(() =>
+            {
+                Same("none", Downloads());
+                Is(Arrivals.InUsualFolder() == null, "nowhere to look");
+                Make("Downloads");
+                Same("/home/marie/Downloads", Downloads());
+                Write(names, "# XDG_DOWNLOAD_DIR=\"$HOME/Old\"\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOWNLOAD_DIR=\"$HOME/Für \\$ Marie\"\n");
+                Make("Old");
+                Same("/home/marie/Downloads", Downloads());         // the folder in the list doesn't exist
+                Make("Für $ Marie");
+                Same("/home/marie/Für $ Marie", Downloads());
+                Same("/home/marie/Für $ Marie", Linux.Outside(Arrivals.InUsualFolder().Folder));
+                Make("../../mnt/data/dl");
+                Write(names, "XDG_DOWNLOAD_DIR=\"/mnt/data/dl/\"\n");
+                Same("/mnt/data/dl", Downloads());
+                Write(names, "XDG_DOWNLOAD_DIR=\"/mnt/a|b\"\n");
+                Same("/home/marie/Downloads", Downloads());
+            });
         }
 
         // ---------------------------------------------------------------- pictures

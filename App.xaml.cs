@@ -21,6 +21,7 @@ namespace PeripeteiaModManager
 
             Store.Open(Option("--data"));
             Store.Log($"Peripeteia Mod Manager {Web.ManagerVersion} started");
+            if (Linux.Here) Store.Log($"On Linux: {Linux.Version()}, home folder {Linux.Home ?? "unknown"}, downloads in {Linux.Downloads() ?? "an unknown folder"}");
             DispatcherUnhandledException += (s, problem) =>
             {
                 Store.Log(problem.Exception.ToString());

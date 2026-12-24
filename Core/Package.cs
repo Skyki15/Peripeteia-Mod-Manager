@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text;
 
 namespace PeripeteiaModManager
 {
@@ -34,8 +35,38 @@ namespace PeripeteiaModManager
         /// <summary>Folders in "plugins" that get files although no mod for them is in this file.</summary>
         public List<string> AddsTo { get; private set; }
 
-        public static bool CanOpen(string file) =>
-            Directory.Exists(file) || new[] { ".zip", ".7z", ".rar" }.Contains(Path.GetExtension(file).ToLowerInvariant());
+        /// <summary>What is in the file, for the player.</summary>
+        public string Contents => string.Join(", ", (HasLoader ? new[] { "BepInEx" } : new string[0])
+            .Concat(Mods.Select(m => $"{m.Main.Name} {m.Main.Version}"))
+            .Concat(Skins.Count > 3 ? new[] { $"{Skins.Count} skins" } : Skins.Select(s => "the skin " + s.Name))
+            .Concat(AddsTo.Select(a => "files for " + a)));
+
+        public static bool IsArchive(string file) => new[] { ".zip", ".7z", ".rar" }.Any(e => Ends(file, e));
+
+        public static bool CanOpen(string file) => Directory.Exists(file) || IsArchive(file);
+
+        /// <summary>
+        /// A quick look into a .zip without unpacking it: could there be a mod, a skin or BepInEx in it?
+        /// Most files in the player's downloads folder have nothing to do with the game.
+        /// </summary>
+        public static bool MayHaveMod(string zip)
+        {
+            bool IsPlugin(ZipArchiveEntry dll)
+            {
+                using (var text = new StreamReader(dll.Open(), Encoding.GetEncoding("iso-8859-1"))) return text.ReadToEnd().Contains("BepInPlugin");
+            }
+            try
+            {
+                using (var file = ZipFile.OpenRead(zip))
+                    return file.Entries.Any(e => ("/" + e.FullName.Replace('\\', '/')).IndexOf("/BepInEx/", StringComparison.OrdinalIgnoreCase) >= 0
+                                                 || Ends(e.FullName, "skin.txt") || Ends(e.FullName, ".dll") && e.Length < 50_000_000 && IsPlugin(e));
+            }
+            catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
+            {
+                Store.Log($"Looking into {zip}: {e.Message}");
+                return false;
+            }
+        }
 
         Package() { }
 
@@ -109,6 +140,8 @@ namespace PeripeteiaModManager
         /// <summary>Windows 11 opens .7z and .rar with its own tar.exe.</summary>
         void UnpackWithWindows(string file)
         {
+            if (Linux.Here)
+                throw new UserError($"The manager can't open {Path.GetExtension(file)} files on Linux. Unpack it first, then drag the unpacked folder into this window.");
             var tar = Path.Combine(Environment.SystemDirectory, "tar.exe");
             if (File.Exists(tar))
                 using (var process = Process.Start(new ProcessStartInfo(tar, $"-xf \"{file}\" -C \"{Raw}\"")
@@ -282,7 +315,8 @@ namespace PeripeteiaModManager
                     if (state == Loader.Wrong) swap.TakeAway(Path.Combine(game.BepInEx, "core"));
                     foreach (var file in FilesIn(LoaderTree)) swap.Put(file, Path.Combine(game.Folder, file.Substring(LoaderTree.Length + 1)));
                     Directory.CreateDirectory(game.Plugins);
-                    done.Add("BepInEx is installed. Start the game once: the first start takes a few minutes and needs the internet.");
+                    done.Add("BepInEx is installed. " + (game.IsInLinuxSteam ? "On Linux it needs one more step, see the top of this window."
+                        : "Start the game once: the first start takes a few minutes and needs the internet."));
                 }
 
                 var plugins = Path.Combine(ModTree, "BepInEx", "plugins");

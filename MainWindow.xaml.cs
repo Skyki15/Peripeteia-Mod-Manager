@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,6 +49,7 @@ namespace PeripeteiaModManager
             Closing += Window_Closing;
             frames.Tick += (s, e) => { foreach (var picture in moving.Where(p => p.Moves)) picture.Show(clock.Elapsed); };
             unused.Tick += Browser_Unused;
+            look.Tick += Look_Tick;
         }
 
         async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -94,7 +96,7 @@ namespace PeripeteiaModManager
             }
             if (scan != scans) return;      // a newer look at the folder is on its way
 
-            FolderButton.Content = game?.Folder ?? "Choose the game folder";
+            FolderButton.Content = game == null ? "Choose the game folder" : Linux.Outside(game.Folder);
             ShowNotice();
 
             var now = list.GetHashCode() + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
@@ -193,6 +195,11 @@ namespace PeripeteiaModManager
                         text = "This BepInEx is not the one for Peripeteia, so no mod will load.";
                         button = "Install the right one";
                         break;
+                    case Loader.NeverStarted when game.IsInLinuxSteam:
+                        text = "On Linux, mods need a launch option. In Steam, right-click Peripeteia, open its properties and paste this into the launch options:\n"
+                             + Linux.LaunchOptions + "\nThen start the game once. The first start takes a few minutes and needs the internet.";
+                        button = "Copy the launch option";
+                        break;
                     case Loader.NeverStarted:
                         text = "Start the game once so that BepInEx can set itself up. The first start takes a few minutes and needs the internet.";
                         break;
@@ -227,7 +234,8 @@ namespace PeripeteiaModManager
         /// <summary>Unpacks a file, asks when something about it is odd, and installs it.</summary>
         /// <param name="wanted">The mod whose page it was downloaded from.</param>
         /// <param name="mine">The manager downloaded it and cleans it up.</param>
-        async Task InstallFile(string file, ListedMod wanted = null, bool mine = false)
+        /// <param name="arrived">The manager found it in the downloads folder. It could come from anywhere.</param>
+        async Task InstallFile(string file, ListedMod wanted = null, bool mine = false, bool arrived = false)
         {
             await Task.Yield();     // lets the browser or Explorer go on before a question opens
             if (!HaveGame()) { Tell("Nothing was installed."); return; }
@@ -240,6 +248,8 @@ namespace PeripeteiaModManager
                 using (var package = await Task.Run(() => Package.Open(file)))
                 {
                     var doubts = Doubts(package, await Task.Run(() => Mod.In(target)), wanted, file);
+                    if (arrived && !package.Mods.Any(m => m.Has(wanted?.Guid)))
+                        doubts.Insert(0, $"{Path.GetFileName(file)} is new in your downloads folder. In it: {package.Contents}.");
                     if (doubts.Count > 0 && !AskWindow.Ask(this, "Install this file?", string.Join("\n\n", doubts), "Install"))
                         Tell("Nothing was installed.");
                     else
@@ -336,17 +346,17 @@ namespace PeripeteiaModManager
         {
             var row = RowOf(sender);
             int skins = Rows.Items.OfType<SkinRow>().Count(s => s.Skin.Folder.StartsWith(row.Mod.Path + "\\", StringComparison.OrdinalIgnoreCase));
-            if (AskWindow.Ask(this, "Remove this mod?", $"{row.Title} goes to the Recycle Bin, with everything in its folder:\n{row.Mod.Path}"
+            if (AskWindow.Ask(this, "Remove this mod?", $"{row.Title} goes to the {Trash.Name}, with everything in its folder:\n{Linux.Outside(row.Mod.Path)}"
                     + (skins == 0 ? "" : skins == 1 ? "\n\nYour skin is in that folder too." : $"\n\nYour {skins} skins are in that folder too.")
                     + "\n\nIts settings stay, in case you install it again.", "Remove"))
-                await Change(() => { row.Mod.Remove(game); return $"{row.Title} is in the Recycle Bin."; });
+                await Change(() => { row.Mod.Remove(game); return $"{row.Title} is in the {Trash.Name}."; });
         }
 
         async void RemoveSkin_Click(object sender, RoutedEventArgs e)
         {
             var skin = ((SkinRow)((FrameworkElement)sender).DataContext).Skin;
-            if (AskWindow.Ask(this, "Remove this skin?", $"{skin.Name} goes to the Recycle Bin:\n{skin.Folder}", "Remove"))
-                await Change(() => { skin.Remove(); return $"{skin.Name} is in the Recycle Bin."; });
+            if (AskWindow.Ask(this, "Remove this skin?", $"{skin.Name} goes to the {Trash.Name}:\n{Linux.Outside(skin.Folder)}", "Remove"))
+                await Change(() => { skin.Remove(); return $"{skin.Name} is in the {Trash.Name}."; });
         }
 
         async void Start_Click(object sender, RoutedEventArgs e)
@@ -356,7 +366,7 @@ namespace PeripeteiaModManager
             try
             {
                 game.Start();
-                Tell("Peripeteia is starting.");
+                Tell(game.IsInLinuxSteam ? "Steam starts Peripeteia. If nothing happens, open Steam first and try again." : "Peripeteia is starting.");
             }
             catch (Exception problem)
             {
@@ -369,6 +379,7 @@ namespace PeripeteiaModManager
         async void InstallFile_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog { Title = "Install a mod or skin you downloaded", Filter = "Mods (*.zip, *.7z, *.rar)|*.zip;*.7z;*.rar" };
+            if (Linux.Here) dialog.InitialDirectory = Linux.Downloads();    // Wine would start in its own folders
             if (dialog.ShowDialog(this) == true) await InstallFile(dialog.FileName);
         }
 
@@ -390,7 +401,22 @@ namespace PeripeteiaModManager
         async void NoticeButton_Click(object sender, RoutedEventArgs e)
         {
             if (game == null) ChooseFolder();
+            else if (game.CheckLoader() == Loader.NeverStarted) CopyLaunchOptions();
             else await InstallBepInEx();
+        }
+
+        void CopyLaunchOptions()
+        {
+            try
+            {
+                Clipboard.SetText(Linux.LaunchOptions);
+                Tell("Copied. Paste it into Peripeteia's launch options in Steam.");
+            }
+            catch (ExternalException problem)       // another program doesn't let go of the clipboard
+            {
+                Store.Log("Copying: " + problem.Message);
+                Tell("It couldn't be copied. Try it again, or type it as it stands at the top.");
+            }
         }
 
         async Task InstallBepInEx()
@@ -435,7 +461,7 @@ namespace PeripeteiaModManager
 
         async void ChooseFolder()
         {
-            var dialog = new OpenFileDialog { Title = "Where is Peripeteia.exe?", Filter = "Peripeteia.exe|Peripeteia.exe", InitialDirectory = game?.Folder };
+            var dialog = new OpenFileDialog { Title = "Where is Peripeteia.exe?", Filter = "Peripeteia.exe|Peripeteia.exe", InitialDirectory = game?.Folder ?? Linux.Home };
             if (dialog.ShowDialog(this) != true) return;
             game = new Game(Path.GetDirectoryName(dialog.FileName));
             settings.GameFolder = game.Folder;
@@ -448,8 +474,9 @@ namespace PeripeteiaModManager
         /// <summary>Opens a web page in the player's own browser.</summary>
         static void OpenOutside(string address)
         {
-            if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
-                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http")) return;
+            if (Linux.Here) Linux.Open(uri.AbsoluteUri);
+            else Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
         }
     }
 }

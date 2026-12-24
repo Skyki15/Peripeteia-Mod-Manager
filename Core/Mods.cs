@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Microsoft.VisualBasic.FileIO;
+using System.Runtime.InteropServices;
 using Mono.Cecil;
 
 namespace PeripeteiaModManager
@@ -80,7 +80,7 @@ namespace PeripeteiaModManager
             void Search(string folder)
             {
                 if (Directory.GetFiles(folder, "*.dll").Any(f => Plugin.Read(f).Count > 0))
-                    Add(folder, true, Directory.GetFiles(folder, "*.dll", System.IO.SearchOption.AllDirectories).SelectMany(Plugin.Read).ToList());
+                    Add(folder, true, Directory.GetFiles(folder, "*.dll", SearchOption.AllDirectories).SelectMany(Plugin.Read).ToList());
                 else
                     foreach (var sub in Directory.GetDirectories(folder)) Search(sub);
             }
@@ -121,18 +121,39 @@ namespace PeripeteiaModManager
         }
     }
 
-    /// <summary>The Recycle Bin.</summary>
+    /// <summary>The Recycle Bin. On Linux Wine puts things into the desktop's trash.</summary>
     static class Trash
     {
+        public static string Name => Linux.Here ? "trash" : "Recycle Bin";
+
         /// <summary>Replaced in the tests, so they don't fill the real one.</summary>
         public static Action<string> Put = path =>
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new UserError($"{path} is a link to another place. Remove it by hand.");
-            if (Directory.Exists(path))
-                FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException);
-            else
-                FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException);
+                throw new UserError($"{Linux.Outside(path)} is a link to another place. Remove it by hand.");
+            var job = new Job { What = Delete, From = path + "\0", Flags = AllowUndo | NoQuestion | NoProgress | WarnIfGone };
+            int error = SHFileOperationW(ref job);
+            if (job.Stopped) throw new UserError("It was not removed.");
+            if (error != 0) throw new IOException($"It couldn't be put into the {Name} (error {error}).");
         };
+
+        const uint Delete = 3;
+        const ushort AllowUndo = 0x40, NoQuestion = 0x10, NoProgress = 0x4;
+        /// <summary>Asks after all when it can't go into the Recycle Bin and would be deleted for good.</summary>
+        const ushort WarnIfGone = 0x4000;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Job
+        {
+            public IntPtr Window;
+            public uint What;
+            public string From, To;         // a list: another \0 marks its end
+            public ushort Flags;
+            [MarshalAs(UnmanagedType.Bool)] public bool Stopped;
+            public IntPtr NewNames;
+            public string Title;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref Job job);
     }
 }

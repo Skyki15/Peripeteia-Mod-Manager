@@ -1,9 +1,9 @@
-Peripeteia Mod Manager 0.2.0
+Peripeteia Mod Manager 0.3.0
 ============================
 
-A Windows program that installs and updates your Peripeteia mods. The mods
-stay on ModDB: their pages open inside the manager, you click the download
-button there, and the manager puts the files where they belong.
+A program for Windows and Linux that installs and updates your Peripeteia
+mods. The mods stay on ModDB: you click the download button on their pages
+there, and the manager puts the files where they belong.
 
 You don't need it to play with mods. Mods you install by hand work the same
 and show up in the manager too.
@@ -22,7 +22,30 @@ START
 
 It needs Windows 10 or 11 (64-bit). The ModDB tab uses Microsoft Edge
 WebView2, which is part of Windows 11 and of almost every Windows 10.
-Without it the manager opens your own browser instead.
+Without it ModDB opens in your own browser, and the manager waits for the
+file in your downloads folder.
+
+
+LINUX
+-----
+The manager runs in Wine, for example with Lutris. It needs Wine's own .NET,
+called Mono: if Wine offers to install it, say yes. Linux support is new. If
+something doesn't work, please report it, with the file log.txt (the end of
+WHAT IT DOES ONLINE says where it is).
+
+- The manager finds the game in your Linux Steam. If it doesn't, click
+  "Choose the game folder". Your Linux files are on drive Z:.
+- Mods need a launch option on Linux. In Steam, right-click Peripeteia, open
+  its properties and paste this into the launch options:
+      WINEDLLOVERRIDES="winhttp=n,b" %command%
+  When the manager has installed BepInEx, it shows a button that copies this.
+- ModDB opens in your own browser, and the manager waits for the file in
+  your downloads folder. The mod you clicked "Get" or "Update" for is
+  installed right away. For any other mod or skin the manager asks first.
+- "Start game" starts Peripeteia through your Linux Steam.
+- Unpack .7z and .rar files first, then drag the unpacked folder into the
+  window.
+- "Remove" puts a mod into your desktop's trash.
 
 
 MODS
@@ -86,12 +109,19 @@ ads can see as much there as in any other browser.
 
 Its settings, its log, the icons and the browser's data are in
     %LOCALAPPDATA%\PeripeteiaModManager
+On Linux that is in the folder of the manager's Wine:
+    drive_c/users/YOUR NAME/AppData/Local/PeripeteiaModManager
 To get rid of the manager, delete that folder and the program's folder.
 Your mods stay installed.
 
 
 CHANGELOG
 ---------
+0.3.0
+- Runs on Linux, see LINUX above.
+- Without Microsoft Edge WebView2, ModDB opens in your own browser, and the
+  manager finds what you download there by itself.
+
 0.2.0
 - New button "Start game".
 - The list shows the mods' icons from ModDB, animated ones too.
