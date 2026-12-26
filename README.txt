@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 1.2.0
+Peripeteia Mod Manager 1.2.1
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -152,6 +152,10 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+1.2.1
+- Linux: the manager no longer freezes or closes by itself. Words like
+  "difficult" or "offline" in a mod's text could crash it with some fonts.
+
 1.2.0
 - Linux: "Check for updates" works there too. ModDB's list opens in your
   browser, you save the page with Ctrl+S, and the manager reads it.

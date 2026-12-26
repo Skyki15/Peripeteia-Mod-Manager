@@ -1035,6 +1035,8 @@ namespace PeripeteiaModManager.Tests
         {
             Same(@"Z:\home\marie", Linux.HomeFrom(@"\??\Z:\home\marie"));
             foreach (var other in new[] { null, "", @"\??\unix\home\marie", "/home/marie" }) Is(Linux.HomeFrom(other) == null, $"no folder: {other}");
+            // Wine crashes with fonts that have one sign for "ffi". One without it that every Wine has must come before them
+            Is(Linux.Fonts.StartsWith("Liberation Sans, Arial, Tahoma, "), "fonts: " + Linux.Fonts);
             Same(@"Z:\mnt\My games", Linux.InWine("/mnt/My games"));
             Same(@"D:\Games", Linux.InWine(@"D:\Games"));
             Same(@"Z:\Games", Linux.Outside(@"Z:\Games"));       // on Windows it's a drive like any other

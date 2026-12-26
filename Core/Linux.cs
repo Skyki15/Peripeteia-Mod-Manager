@@ -37,8 +37,11 @@ namespace PeripeteiaModManager
         /// <summary>
         /// The first of these that is there. The Windows fonts must not be in the list: Proton has a "Segoe UI" too, but that is
         /// Times New Roman under another name. Arial comes with Proton and Tahoma with every Wine.
+        /// The first three must stay in front of the others: Noto Sans and DejaVu Sans have one sign for "ffi" and one for "ffl", and
+        /// Wine writes past the end of its memory when it puts three letters together (opentype_layout_delete_glyph in its dwrite).
+        /// The manager then closed or froze as soon as a mod's summary had such a word in it.
         /// </summary>
-        public const string Fonts = "Noto Sans, Liberation Sans, Arial, DejaVu Sans, Tahoma";
+        public const string Fonts = "Liberation Sans, Arial, Tahoma, Noto Sans, DejaVu Sans";
 
         /// <summary>Does the same for a copy of the game that runs in the manager's Wine. Replaced in the tests, which run on Windows.</summary>
         public static Action LetBepInExStart = () =>
