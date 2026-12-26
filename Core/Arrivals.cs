@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 namespace PeripeteiaModManager
 {
     /// <summary>
-    /// Notices the mods that the player's own browser puts into the downloads folder. Browsers only give a file its real name
-    /// when it is complete, so a new .zip just has to stay the same from one look to the next.
+    /// Notices the mods and saved pages that the player's own browser puts into the downloads folder. Browsers only give a file its real name
+    /// when it is complete, so a new file just has to stay the same from one look to the next.
     /// </summary>
     sealed class Arrivals
     {
@@ -47,7 +47,7 @@ namespace PeripeteiaModManager
         }
 
         /// <summary>
-        /// The .zip, .7z and .rar files in the folder. Asks Windows directly, because .NET gives up on the whole folder when one name in it
+        /// The .zip, .7z and .rar files and web pages in the folder. Asks Windows directly, because .NET gives up on the whole folder when one name in it
         /// has a character that only Linux allows, like |
         /// </summary>
         Dictionary<string, string> Files()
@@ -61,7 +61,7 @@ namespace PeripeteiaModManager
                 {
                     bool usable = (entry.Attributes & FileAttributes.Directory) == 0 && entry.Name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
                     // Firefox reserves the name with an empty file
-                    if (usable && Package.IsArchive(entry.Name) && (entry.SizeLow | entry.SizeHigh) != 0)
+                    if (usable && (Package.IsArchive(entry.Name) || SavedPage.Is(entry.Name)) && (entry.SizeLow | entry.SizeHigh) != 0)
                         files[Path.Combine(Folder, entry.Name)] = $"{entry.SizeHigh}|{entry.SizeLow}|{entry.Written}";
                 } while (FindNextFileW(search, out entry));
             }

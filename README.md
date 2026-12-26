@@ -15,7 +15,7 @@ A program for Windows and Linux that installs and updates mods for Peripeteia. T
 
 ## Install
 
-Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It needs Windows 10 or 11, nothing else. On Linux it runs in Wine, for example with Lutris. There ModDB opens in your own browser, and the manager waits for the file in your downloads folder, but it can't check for updates. See [README.txt](README.txt) for the guide.
+Unpack the zip into a folder of its own and start `PeripeteiaModManager.exe`. It needs Windows 10 or 11, nothing else. On Linux it runs in Wine, for example with Lutris. There ModDB opens in your own browser, and the manager waits for the file in your downloads folder. To check for updates, you save ModDB's list of addons there with Ctrl+S. See [README.txt](README.txt) for the guide.
 
 ## How it finds updates
 
@@ -28,7 +28,7 @@ Nobody has to add a mod anywhere, and every mod is treated the same, whoever mad
 
 For new addons there is also [ModDB's feed](https://rss.moddb.com/games/peripeteia/addons/feed/rss.xml), which is made for programs. It has the ten newest ones with their icon and summary, but nothing about updates. The manager loads it when it starts, at most every three hours.
 
-On Linux there is no ModDB tab, so there the manager only knows the feed.
+On Linux there is no ModDB tab. There "Check for updates" opens the list in the player's own browser, the player saves the page, and the manager reads the saved file from the downloads folder. It never loads the list by itself.
 
 **If you make mods**, two things help your players:
 

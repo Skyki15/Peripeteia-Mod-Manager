@@ -9,7 +9,7 @@ namespace PeripeteiaModManager
 {
     /// <summary>
     /// ModDB's pages. ModDB only shows them to browsers, not to programs. So the manager never loads one by itself: it reads those that the
-    /// player opens in the ModDB tab. What ModDB has for programs is a feed with the newest addons, without their files and changes.
+    /// player opens in the ModDB tab, or saves with another browser. What ModDB has for programs is a feed with the newest addons, without their files and changes.
     /// </summary>
     static class ModDB
     {
@@ -40,6 +40,20 @@ namespace PeripeteiaModManager
         /// <summary>The first page of all addons, in any order. When the player has filtered it, some can be missing.</summary>
         public static bool IsList(string address) => Owns(address) && Regex.IsMatch(new Uri(address).PathAndQuery, $"^{ListPath}/?(\\?sort=[^&]*)?$");
 
+        /// <summary>
+        /// Which list of addons that is on a page that a browser has saved. Not every browser writes the address into the file, so this goes by the page itself.
+        /// </summary>
+        /// <returns>The list's address, or null when it's another page or only a part of the addons.</returns>
+        public static string ListOn(string html)
+        {
+            var form = Regex.Match(html, "<form\\s[^>]*name=\"filterform\".*?</form>", RegexOptions.Singleline).Value;
+            if (Attribute(form, "action")?.TrimEnd('/') != Addons || !html.Contains("</html>")) return null;
+            if (Regex.IsMatch(form, "name=\"kw\"[^>]*\\svalue=\"[^\"]") || Regex.IsMatch(form, "<option\\s+value=\"[^\"]+\"[^>]*\\sselected")) return null;     // filtered
+            var changes = List(html).Select(a => a.Changed).ToList();
+            if (html.Contains(ListPath + "/page/") && changes.Count < MostInList) return null;      // the last page
+            return changes.SequenceEqual(changes.OrderByDescending(c => c, StringComparer.Ordinal)) ? Updates : Addons;
+        }
+
         /// <summary>The newest addons, with their whole summary.</summary>
         public static List<Addon> InFeed(string xml) => XDocument.Parse(xml).Descendants("item").Select(i => new Addon
         {
@@ -53,10 +67,10 @@ namespace PeripeteiaModManager
         public static List<Addon> List(string html)
         {
             var found = new List<Addon>();
-            foreach (var part in Regex.Split(html, "<div class=\"row rowcontent").Skip(1))
+            foreach (var part in Regex.Split(html, "<div\\s+class=\"row rowcontent").Skip(1))
             {
                 string row = part.Substring(0, Math.Max(0, part.IndexOf("</div>", StringComparison.Ordinal)));
-                var title = Regex.Match(row, "<h4>\\s*(<a [^>]*>)(.*?)</a>", RegexOptions.Singleline);
+                var title = Regex.Match(row, "<h4>\\s*(<a\\s[^>]*>)(.*?)</a>", RegexOptions.Singleline);
                 string page = Attribute(title.Groups[1].Value, "href");
                 if (page != null && page.StartsWith("/")) page = Site + page;
                 if (!IsAddon(page)) continue;
@@ -64,7 +78,7 @@ namespace PeripeteiaModManager
                 {
                     Name = Text(title.Groups[2].Value),
                     Page = page,
-                    Picture = Attribute(Regex.Match(row, "<img [^>]*>").Value, "src"),
+                    Picture = Attribute(Regex.Match(row, "<img\\s[^>]*>").Value, "src"),
                     About = Text(Regex.Match(row, "<p>(.*?)</p>", RegexOptions.Singleline).Groups[1].Value),
                     Changed = Attribute(row, "datetime")
                 });

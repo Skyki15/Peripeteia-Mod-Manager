@@ -73,7 +73,7 @@ namespace PeripeteiaModManager
         }
 
         /// <summary>When the file came to this PC (UTC). What is in it can't be newer.</summary>
-        DateTime since;
+        public DateTime Since { get; private set; }
 
         Package() { }
 
@@ -83,7 +83,7 @@ namespace PeripeteiaModManager
             var package = new Package();
             try
             {
-                package.since = Mod.Arrival(path);
+                package.Since = Mod.Arrival(path, Directory.Exists(path));
                 Directory.CreateDirectory(package.Raw);
                 package.Unpack(path);
                 package.Sort();
@@ -377,7 +377,7 @@ namespace PeripeteiaModManager
             var present = Mod.In(game);
             List<string> done = new List<string>(), log = new List<string>();       // for the player, and in English
 
-            using (var swap = new FileSwap(Path.Combine(game.BepInEx, "mod-manager-undo"), since))
+            using (var swap = new FileSwap(Path.Combine(game.BepInEx, "mod-manager-undo"), Since))
             {
                 bool only = Mods.Count == 0 && Skins.Count == 0 && AddsTo.Count == 0;       // then the player wants to install it again
                 if (HasLoader && (only || state == Loader.Missing || state == Loader.Wrong))

@@ -118,6 +118,25 @@ namespace PeripeteiaModManager
         [DllImport("ntdll.dll")]
         static extern int NtWriteFile(SafeFileHandle handle, IntPtr done, IntPtr routine, IntPtr context, out IoStatus result, byte[] text, int length, IntPtr offset, IntPtr key);
 
+        /// <summary>When something about a file or folder changed the last time (UTC), and unpacking it counts. Its other times are its author's.</summary>
+        /// <returns>null when nobody knows.</returns>
+        public static DateTime? Changed(string path)
+        {
+            using (var file = CreateFileW(path, ReadTimes, ShareAll, IntPtr.Zero, OpenExistingFile, FoldersToo, IntPtr.Zero))
+                return !file.IsInvalid && GetFileInformationByHandleEx(file, 0, out var times, Marshal.SizeOf(typeof(Times))) && times.Changed > 0 ? DateTime.FromFileTimeUtc(times.Changed) : (DateTime?)null;
+        }
+
+        const int ReadTimes = 0x80, OpenExistingFile = 3, FoldersToo = 0x2000000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Times { public long Created, Used, Written, Changed; public int Attributes; }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFileW(string path, int access, int share, IntPtr security, int disposition, int options, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out Times times, int size);
+
         /// <summary>A Linux path the way Wine shows it: /mnt/games is Z:\mnt\games. Other paths stay as they are.</summary>
         public static string InWine(string path) => path.StartsWith("/") ? Root + path.Replace('/', '\\') : path;
 

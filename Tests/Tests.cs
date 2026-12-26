@@ -970,6 +970,11 @@ namespace PeripeteiaModManager.Tests
                 Same("", Look() + Look() + Look());         // somebody is still writing it
             }
             Same("a.7z", Look() + Look());                  // Windows may only tell the final size now
+            Write("downloads/Addons - Peripeteia - ModDB.html", "x");
+            Write("downloads/Addons - Peripeteia - ModDB_files/x.html", "x");
+            Write("downloads/a.MHTML", "x");
+            Same("", Look());
+            Same("a.MHTML|Addons - Peripeteia - ModDB.html", string.Join("|", arrivals.Look().Select(Path.GetFileName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase)));
             FileSwap.DeleteFolder(At("downloads"));
             Same("", Look());
             Write("downloads/b.RAR", "x");
@@ -1584,6 +1589,65 @@ namespace PeripeteiaModManager.Tests
             Same("1.2 11-21 unpacked", Shown());
         }
 
+        static void Test_Linux_when_a_mod_came_here()
+        {
+            // Wine says that a file was made when its author wrote it. That something about it changed now is all that shows when it was unpacked
+            var start = DateTime.UtcNow.AddSeconds(-3);
+            var made = new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
+            var addons = New();
+            string Shown()
+            {
+                var mods = Mod.In(game);
+                addons.RecallTime(mods);
+                return string.Join(", ", mods.Select(m => m.Main.Name + (m.Since > start ? " now" : m.Since.ToString(" MM-dd")) + (m.Unpacked ? " unpacked" : "")));
+            }
+            void Times(string file, DateTime time)
+            {
+                File.SetLastWriteTimeUtc(file, time);
+                File.SetCreationTimeUtc(file, time);
+            }
+            void Get(string file)       // what the window does with a file
+            {
+                using (var package = Package.Open(file))
+                {
+                    package.Install(game);
+                    foreach (var mod in Mod.In(game)) Times(mod.Main.File, made);       // Linux doesn't keep the time that the manager gives them
+                    addons.RememberTime(package.Mods, package.Since);
+                }
+            }
+            Plugin("Peripeteia/BepInEx/plugins/Slide/Slide.dll", "a", "1.0", "Slide");
+            Times(InGame("BepInEx/plugins/Slide/Slide.dll"), made);
+            Plugin("Peripeteia/BepInEx/plugins/Loose.dll", "b", "1.0", "Loose");
+            Times(InGame("BepInEx/plugins/Loose.dll"), made);
+            Same("Loose 11-01, Slide 11-01", Shown());
+            OnLinux(() =>
+            {
+                Same("Loose 11-01, Slide now unpacked", Shown());       // moving a file counts too, so nobody knows about a loose one
+                Is(Linux.Changed(At("nowhere")) == null, "nothing there");
+
+                Plugin("new/BepInEx/plugins/Slide/Slide.dll", "a", "1.1", "Slide");
+                Times(Zip("new"), made.AddDays(12));                    // a download from back then
+                Get(At("new.zip"));
+                Same("Loose 11-01, Slide 11-13 unpacked", Shown());
+                addons = KnownAddons.Load();
+                Same("Loose 11-01, Slide 11-13 unpacked", Shown());
+                Directory.SetLastWriteTimeUtc(At("new"), made);
+                Directory.SetCreationTimeUtc(At("new"), made);
+                Get(At("new"));                                         // a folder that was unpacked just now
+                Same("Loose 11-01, Slide now unpacked", Shown());
+                Same("1", addons.Came.Count.ToString());
+
+                Times(At("new.zip"), made.AddDays(12));
+                Get(At("new.zip"));
+                Plugin("Peripeteia/BepInEx/plugins/Slide/Slide.dll", "a", "1.2", "Slide");       // the player writes another one over it
+                Times(InGame("BepInEx/plugins/Slide/Slide.dll"), made);
+                Same("Loose 11-01, Slide now unpacked", Shown());
+            });
+            addons = New();
+            using (var package = Package.Open(At("new.zip"))) addons.RememberTime(package.Mods, package.Since);
+            Is(addons.Came == null, "Windows doesn't need that");
+        }
+
         static void Test_Update_of_a_file_without_a_version()
         {
             Made plain = Now("Gun Pack", "GUN_PACK.1.zip", "first"), other = Now("Other", "Other.zip");
@@ -1674,6 +1738,112 @@ namespace PeripeteiaModManager.Tests
                 File.WriteAllText(SavedAddons, damaged);
                 Same("0", KnownAddons.Load().Addons.Count + "");
             }
+        }
+
+        /// <summary>ModDB's list with everything around it that the manager looks at when it comes from a file.</summary>
+        static string SavedList(IEnumerable<Made> addons, string search = "", string category = "", string game = "peripeteia", string pages = "") =>
+            ListPage(addons).Replace("<body>", $@"<body><form action=""https://www.moddb.com/search"" name=""searchform""><input name=""q"" value=""x"" /><option value=""1"" selected=""selected"">x</option></form>
+                <form action=""https://www.moddb.com/games/{game}/addons"" name=""filterform"" class=""filter filterauto clear"" method=""get""><input type=""hidden"" name=""filter"" value=""t"" />
+                <input type=""search"" name=""kw"" maxlength=""50"" value=""{search}"" placeholder=""Search"" size=""40""  /> <select name=""category"">
+                <option value=""""{(category == "" ? " selected=\"selected\"" : "")}>Type</option><option value=""126""{(category == "126" ? " selected=\"selected\"" : "")}>HUD</option></select> </form>{pages}") + "</body>\n</html>";
+
+        /// <summary>The way Chromium writes a page into one file. All others do it much the same.</summary>
+        static string OneFile(string html)
+        {
+            const string border = "----MultipartBoundary--x9----";
+            var text = new System.Text.StringBuilder();
+            int line = 0;
+            foreach (byte b in System.Text.Encoding.UTF8.GetBytes(html))
+            {
+                var letter = b == '=' || b > 126 ? $"={b:X2}" : ((char)b).ToString();
+                if (b == '\n') line = 0;
+                else if ((line += letter.Length) > 75) { text.Append("=\r\n"); line = letter.Length; }
+                text.Append(b == '\n' ? "\r\n" : letter);
+            }
+            return $"From: <Saved by Blink>\r\nSnapshot-Content-Location: https://www.moddb.com/x\r\nContent-Type: multipart/related;\r\n\ttype=\"text/html\";\r\n\tboundary=\"{border}\"\r\n\r\n\r\n--{border}\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+                + text + $"\r\n--{border}\r\nContent-Type: text/html\r\n\r\n<html>an ad</html>\r\n--{border}--\r\n";
+        }
+
+        static void Test_Saved_pages_of_every_browser()
+        {
+            Made one = Now("One"), two = Now("Two");
+            one.About = "Schöne = große Mützen – 帽子";
+            two.Changed = "2026-12-05T10:00:00+00:00";
+            string whole = SavedList(new[] { two, one }), picture = AddonPicture + "1/crop_120x90/x.png";
+            Same(ModDB.Updates, ModDB.ListOn(whole));
+            string local = whole.Replace("href=\"/games", "href=\"https://www.moddb.com/games").Replace(" />", ">");     // that's how browsers write a page that is open
+            var pages = new Dictionary<string, string>
+            {
+                { "as ModDB sent it.html", whole },
+                { "chrome.html", local.Replace("<!DOCTYPE html>", "<!DOCTYPE html>\n<!-- saved from url=(0063)https://www.moddb.com/games/peripeteia/addons?sort=dateup-desc -->\n").Replace(picture, "./chrome_files/x.png") },
+                { "Firefox – ü.htm", local.Replace(picture, "Firefox%20%E2%80%93%20%C3%BC-Dateien/x.png").Replace("<img src", "<img\n src").Replace("<a href", "<a\n href").Replace("<div class", "<div\n class").Replace(" alt=", "\n alt=") },
+                { "one file.mhtml", OneFile(local) }, { "ONE.MHT", OneFile(local) },
+            };
+            Write("saved/chrome_files/x.png", "picture of chrome");
+            Write("saved/Firefox – ü-Dateien/x.png", "picture of firefox");
+            foreach (var page in pages)
+            {
+                Write("saved/" + page.Key, page.Value);
+                string file = At("saved/" + page.Key);
+                File.SetLastWriteTimeUtc(file, new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc));
+                var addons = New();
+                Is(SavedPage.Is(file) && addons.LearnSaved(file, SavedPage.Read(file)), "that is the list: " + page.Key);
+                Same($"Two|{two.Changed}|One|{one.Changed}", string.Join("|", addons.Addons.Select(a => a.Name + "|" + a.Changed)));
+                Same($"{AddonPage}one {one.About}", addons.Addons[1].Page + " " + addons.Addons[1].About);
+                Same("2026-12-06 12:00", addons.Looked.Value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm"));
+                bool own = page.Value.Contains("chrome_files") || page.Value.Contains("Dateien");
+                Same(own ? null : picture, addons.Addons[1].Picture);
+                if (own) Same("picture of " + (page.Key[0] == 'c' ? "chrome" : "firefox"), File.ReadAllText(Pictures.Kept(AddonPage + "one")));
+            }
+            Is(Pictures.Kept(AddonPage + "three") == null, "nobody has that one");
+            Write("saved/x.mhtml", "not a page");
+            Write("saved/y.mhtml", "boundary=\"x\"\r\n\r\n");
+            Is(SavedPage.Read(At("saved/nowhere.html")) == null && SavedPage.Read(At("saved/x.mhtml")) == null && SavedPage.Read(At("saved/y.mhtml")) == null, "nothing in there");
+
+            Write("secret.png", "x");
+            Write("saved/a.png", "x");
+            Is(SavedPage.Beside(At("saved/chrome.html"), "a.png") != null, "next to it");
+            foreach (var bad in new[] { null, "", "../secret.png", "%2E%2E/secret.png", At("saved/a.png"), "file:///" + At("saved/a.png"), "//server/a.png", "a|b.png", "b.png", "chrome_files" })
+                Is(SavedPage.Beside(At("saved/chrome.html"), bad) == null, "no picture: " + bad);
+        }
+
+        static void Test_Saved_pages_that_are_not_the_list()
+        {
+            Made one = Now("One"), two = Now("Two");
+            two.Changed = "2026-12-05T10:00:00+00:00";
+            var both = new[] { two, one };
+            var addons = New();
+            bool Take(string html, DateTime? time = null)
+            {
+                Write("page.html", html);
+                if (time != null) File.SetLastWriteTimeUtc(At("page.html"), time.Value);
+                return addons.LearnSaved(At("page.html"), SavedPage.Read(At("page.html")));
+            }
+            foreach (var other in new Dictionary<string, string>
+            {
+                { "a search", SavedList(both, search: "one") }, { "a category", SavedList(both, category: "126") }, { "another game", SavedList(both, game: "x") },
+                { "cut off", SavedList(both).Replace("</html>", "") }, { "no addons", SavedList(new Made[0]) }, { "an addon's own page", OwnPage(one) + "</html>" },
+                { "the last page", SavedList(both, pages: "<a href=\"/games/peripeteia/addons/page/1?sort=dateup-desc\">1</a>") }, { "asks for a human", "<!DOCTYPE html><title>Just a moment...</title></html>" }, { "nothing", "" }
+            }) Is(!Take(other.Value), "not the list: " + other.Key);
+            Same("0", addons.Addons.Count.ToString());
+            Is(addons.Looked == null, "hasn't looked");
+
+            // all are on it, in whatever order
+            Is(Take(SavedList(both.Reverse())), "the whole list");
+            // more than one page: only the order by the last change is good for finding updates
+            var many = Enumerable.Range(1, ModDB.MostInList).Select(i => new Made { Name = "Number " + i, Changed = $"2026-12-{i:00}T10:00:00+00:00" }).ToArray();
+            const string more = "<a href=\"https://www.moddb.com/games/peripeteia/addons/page/2\">2</a>";
+            Is(!Take(SavedList(many, pages: more)), "sorted in another way");
+            Is(Take(SavedList(many.Reverse(), pages: more)), "sorted by the last change");
+            Same("0 gone", addons.Addons.Count(a => a.Gone) + " gone");
+
+            // the time is when the page was saved, and an old one doesn't undo a newer one
+            addons = New();
+            Is(Take(SavedList(both), DateTime.UtcNow.AddDays(-3)), "a list");
+            var looked = addons.Looked;
+            Is(DateTime.Now - looked > TimeSpan.FromDays(2.9), "three days ago");
+            Is(Take(SavedList(new[] { one }), DateTime.UtcNow.AddDays(-4)) && addons.Looked == looked && !addons.Addons.Any(a => a.Gone), "an older one");
+            Is(Take(SavedList(new[] { one }), DateTime.UtcNow.AddDays(1)) && addons.Looked > looked && addons.Looked <= DateTime.Now && addons.Addons.Count(a => a.Gone) == 1, "a new one, from a clock that is wrong");
         }
 
         static void Test_Pictures_of_addons()
@@ -1796,6 +1966,16 @@ namespace PeripeteiaModManager.Tests
                 Same("Outdated Current", Ages());
                 addons.Installed(addons.At(AddonPage + "dodge"), "a newer one", Mod.In(game).Where(m => m.Has("somebody.dodge")).ToList(), new string[0], false);
                 Same("Current Current", Ages());                                    // then the player gets it from its own page
+
+                // the manager only knew the pack from the feed, which doesn't say when it was changed
+                addons = New();
+                addons.Addons.Add(new Addon { Name = "Versus", Page = AddonPage + "versus" });
+                addons.Installed(addons.At(AddonPage + "versus"), "md5 of versus", Mod.In(game), new string[0], true);
+                Look(addons, dodge, pack);
+                Same("Unknown Unknown", Ages());
+                dodge.Changed = DateTime.UtcNow.AddDays(1).ToString("yyyy-MM-ddTHH:mm:ss+00:00");
+                Look(addons, dodge, pack);
+                Same("Changed Unknown", Ages());                                    // whatever was in the pack, it's older than that
             }
         }
 

@@ -85,7 +85,7 @@ namespace PeripeteiaModManager
         static Mod Myself()
         {
             var file = Assembly.GetExecutingAssembly().Location;
-            var me = new Mod { Path = file, Plugins = new List<Plugin> { new Plugin { File = file, Guid = "", Name = "", Version = Web.ManagerVersion } } };
+            var me = new Mod { Path = file, IsFolder = true, Plugins = new List<Plugin> { new Plugin { File = file, Guid = "", Name = "", Version = Web.ManagerVersion } } };
             me.ReadTime();
             return me;
         }
@@ -162,6 +162,7 @@ namespace PeripeteiaModManager
                 if (current != null)
                 {
                     installed = await Task.Run(() => Mod.In(current));
+                    addons.RecallTime(installed);
                     skins = await Task.Run(() => Skin.In(Skin.Home(current, installed)));
                 }
             }
@@ -176,12 +177,10 @@ namespace PeripeteiaModManager
             OpenFolderButton.Visibility = game == null ? Visibility.Collapsed : Visibility.Visible;
             ShowNotice();
 
-            // ModDB's list only opens in this window, so without a browser in it nobody can look for updates here
-            bool canLook = !outside;
             var last = addons.Looked;
             string lastLook = last is DateTime time ? T("Last checked: {0}", time.Date == DateTime.Today ? time.ToString("t", Now.Culture) : Day(time)) : T("Not checked yet");
 
-            var now = addons.Changes + "|" + canLook + lastLook + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version + m.Main.Md5).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
+            var now = addons.Changes + "|" + lastLook + "|" + string.Join("|", installed.Select(m => m.Path + m.On + m.Main.Version + m.Main.Md5).Concat(skins.Select(s => s.Folder + s.Name + s.Author)));
             if (now == shown) return;
             shown = now;
 
@@ -213,13 +212,13 @@ namespace PeripeteiaModManager
                     lines.AddRange(skins.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).Select(s => new SkinRow { Skin = s, Works = wardrobe != null && wardrobe.On }));
                 }
                 var heading = new Heading { Text = group, Count = part.Count };
-                if (group == ModRow.Updates && canLook && mine.Count > 0)
+                if (group == ModRow.Updates && mine.Count > 0)
                 {
                     heading.Note = lastLook;
                     heading.Matters = last == null || DateTime.Now - last > TimeSpan.FromDays(1);
                     heading.Button = T("Check for updates");
                 }
-                if (group == ModRow.More && canLook && last == null) heading.Button = T("Show all");     // the feed only has the newest
+                if (group == ModRow.More && last == null) heading.Button = T("Show all");     // the feed only has the newest
                 if (part.Count == 0 && heading.Button == null) continue;
                 lines.Add(heading);
                 lines.AddRange(part);
@@ -233,7 +232,7 @@ namespace PeripeteiaModManager
 
         async Task ShowPicture(ModRow row)
         {
-            var address = row.Addon?.Picture;
+            var address = row.Addon?.Picture ?? (row.Addon == null ? null : Pictures.Kept(row.Addon.Page));
             if (address == null) return;
             if (!pictures.TryGetValue(address, out var loading)) pictures[address] = loading = Picture.Load(address);
             row.Picture = await loading;
@@ -358,6 +357,7 @@ namespace PeripeteiaModManager
                     {
                         Tell(string.Join(" ", stays.Prepend(await Task.Run(() => package.Install(target)))));
                         addons.Installed(from, md5, package.Mods, package.SkinFolders, pack);
+                        addons.RememberTime(package.Mods, package.Since);
                         if (from != null && from == wanted && from == this.wanted)
                         {
                             this.wanted = null;     // it's here now
@@ -463,7 +463,8 @@ namespace PeripeteiaModManager
             if (dialog.ShowDialog(this) == true) await InstallFile(dialog.FileName);
         }
 
-        static string[] Dropped(DragEventArgs e) => (e.Data.GetData(DataFormats.FileDrop) as string[] ?? new string[0]).Where(Package.CanOpen).ToArray();
+        static string[] Dropped(DragEventArgs e) => (e.Data.GetData(DataFormats.FileDrop) as string[] ?? new string[0])
+            .Where(f => Package.CanOpen(f) || SavedPage.Is(f)).ToArray();
 
         void Window_DragOver(object sender, DragEventArgs e)
         {
@@ -475,7 +476,9 @@ namespace PeripeteiaModManager
         {
             var files = Dropped(e);
             Activate();
-            foreach (var file in files) await InstallFile(file);
+            foreach (var file in files)
+                if (Package.CanOpen(file)) await InstallFile(file);
+                else await ReadSaved(file, true);
         }
 
         async void NoticeButton_Click(object sender, RoutedEventArgs e)
@@ -562,12 +565,15 @@ namespace PeripeteiaModManager
             else await OpenPage(addons.At(ModDB.Manager));
         }
 
+        /// <summary>Hands an address over to Windows. Only the tests change this.</summary>
+        static Action<string> Browser = address => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
+
         /// <summary>Opens a web page in the player's own browser.</summary>
         static void OpenOutside(string address)
         {
             if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http")) return;
             if (Linux.Here) Linux.Open(uri.AbsoluteUri);
-            else Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            else Browser(uri.AbsoluteUri);
         }
     }
 }

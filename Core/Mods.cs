@@ -139,16 +139,19 @@ namespace PeripeteiaModManager
 
         public void ReadTime()
         {
-            Since = Arrival(Main.File);
+            Since = Arrival(Main.File, IsFolder);
             Unpacked = Since - File.GetLastWriteTimeUtc(Main.File) > TimeSpan.FromHours(1);
         }
 
         /// <summary>
         /// When a file or folder came here (UTC). One that was unpacked keeps the time when its author wrote it, but Windows also knows when it was put here.
         /// And some browsers write a new download over an old one.
+        /// Linux doesn't tell when a file was put here, only when something about it changed. Moving it counts too, so that is only good for files in a folder of their own.
         /// </summary>
-        public static DateTime Arrival(string path)
+        /// <param name="inFolder">It's a folder, or a file in a folder that was unpacked as a whole.</param>
+        public static DateTime Arrival(string path, bool inFolder)
         {
+            if (Linux.Here && inFolder && Linux.Changed(path) is DateTime changed) return changed;
             DateTime here = File.GetCreationTimeUtc(path), written = File.GetLastWriteTimeUtc(path);
             return here > written ? here : written;
         }

@@ -1,4 +1,4 @@
-Peripeteia Mod Manager 1.1.0
+Peripeteia Mod Manager 1.2.0
 ============================
 
 A program for Windows and Linux that installs and updates your Peripeteia
@@ -51,7 +51,11 @@ WHAT IT DOES ONLINE says where it is).
 - ModDB opens in your own browser, and the manager waits for the file in
   your downloads folder. It asks before it installs a file that it isn't
   sure about.
-- Because of that, the manager can't check for updates on Linux.
+- "Check for updates" opens ModDB's list of addons in your browser too. Press
+  Ctrl+S there and save the page in your downloads folder. The manager reads
+  in it which mods were updated, and comes back to your mods. You can delete
+  the saved page after that.
+- If you save a page or file somewhere else, drag it into the window.
 - "Start game" starts Peripeteia through your Linux Steam. Steam has to be
   open for that.
 - Unpack .7z and .rar files first, then drag the unpacked folder into the
@@ -65,7 +69,8 @@ MODS
 - "Check for updates" opens ModDB's list of Peripeteia addons in the ModDB
   tab. The manager reads there which mods were updated after you installed
   them, and comes back to your mods. The updates are at the top then, and
-  "Update" opens the mod's ModDB page.
+  "Update" opens the mod's ModDB page. On Linux you save the list first, see
+  above.
 - ModDB's list has no versions, only the day of the last update. The manager
   knows the version once you have opened the mod's page in the ModDB tab.
   Sometimes the author only changed the description. Then it tells you that
@@ -133,6 +138,7 @@ Everything else it knows about addons is from the pages that you open in the
 ModDB tab. It reads them, but it never opens one by itself. "Check for
 updates" opens one page, the 30 addons with the latest updates. If an older
 mod has no icon yet, open its page in the ModDB tab once.
+On Linux it only reads the list of addons that you save with your browser.
 The ModDB tab is a browser window made with Microsoft Edge, so ModDB and its
 ads can see as much there as in any other browser.
 
@@ -146,6 +152,12 @@ Your mods stay installed.
 
 CHANGELOG
 ---------
+1.2.0
+- Linux: "Check for updates" works there too. ModDB's list opens in your
+  browser, you save the page with Ctrl+S, and the manager reads it.
+- Linux: the manager knows when you installed a mod.
+- This also works on a Windows without Microsoft Edge WebView2.
+
 1.1.0
 - New button "Check for updates". The manager reads on ModDB which of your
   mods were updated.

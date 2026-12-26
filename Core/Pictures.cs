@@ -37,6 +37,27 @@ namespace PeripeteiaModManager
             return file;
         }
 
+        /// <summary>Takes a picture that the player's own browser has loaded from ModDB. It stands in for one whose address isn't known.</summary>
+        public static void Keep(string page, string picture)
+        {
+            var file = Path.Combine(Store.SubFolder("Pictures"), Name(page));
+            try
+            {
+                if (new FileInfo(picture).Length < 5_000_000) File.Copy(picture, file, true);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Store.Log($"Picture {picture}: {e.Message}"); }     // the list may be showing the one from before
+        }
+
+        /// <returns>The picture's file, or null when there is none for that addon.</returns>
+        public static string Kept(string page)
+        {
+            var file = Path.Combine(Store.SubFolder("Pictures"), Name(page));
+            if (!File.Exists(file)) return null;
+            try { File.SetLastWriteTime(file, DateTime.Now); }      // the manager throws old ones away
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            return file;
+        }
+
         static string Name(string address)
         {
             using (var md5 = MD5.Create()) return BitConverter.ToString(md5.ComputeHash(Encoding.UTF8.GetBytes(address))).Replace("-", "");

@@ -24,12 +24,13 @@ namespace PeripeteiaModManager
         public WriteableBitmap Shown { get; }
         public bool Moves { get; private set; }
 
+        /// <param name="address">On ModDB, or a file on this PC.</param>
         /// <returns>null when it can't be had. The list shows the mod's initials then.</returns>
         public static async Task<Picture> Load(string address)
         {
             try
             {
-                var file = await Pictures.Get(address);
+                var file = Pictures.IsAddress(address) ? await Pictures.Get(address) : address;
                 return new Picture(await Task.Run(() => new Bitmap(file)));
             }
             catch (Exception e)
